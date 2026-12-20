@@ -326,19 +326,27 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
     }
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if src.is_dir() {
+/// Copies a file or folder tree and returns how many links were skipped. Symbolic links and
+/// junctions are never followed or copied: following one could loop forever or copy data from
+/// outside the folder.
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
+    let kind = fs::symlink_metadata(src)?.file_type();
+    if kind.is_symlink() {
+        return Ok(1);
+    }
+    if kind.is_dir() {
         fs::create_dir_all(dst)?;
+        let mut skipped = 0;
         for e in fs::read_dir(src)? {
             let e = e?;
-            copy_recursive(&e.path(), &dst.join(e.file_name()))?;
+            skipped += copy_recursive(&e.path(), &dst.join(e.file_name()))?;
         }
-        Ok(())
+        Ok(skipped)
     } else {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(src, dst).map(|_| ())
+        fs::copy(src, dst).map(|_| 0)
     }
 }
 
@@ -498,8 +506,12 @@ impl FolderTab {
             return;
         }
         match copy_recursive(&src, &dst) {
-            Ok(()) => {
-                self.status = format!("Copied {}", e.name);
+            Ok(skipped) => {
+                self.status = if skipped == 0 {
+                    format!("Copied {}", e.name)
+                } else {
+                    format!("Copied {}; {skipped} link(s) skipped, as links are never followed", e.name)
+                };
                 self.refresh();
             }
             Err(err) => self.status = format!("Copy failed: {err}"),
@@ -855,6 +867,24 @@ impl FolderTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_skips_links_and_counts_them() {
+        let dir = std::env::temp_dir().join(format!("diffwright-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/sub")).unwrap();
+        fs::write(dir.join("a/sub/f.txt"), "x").unwrap();
+        // a link back up to the parent: a loop if it were followed (Windows needs the right to make links)
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(dir.join("a"), dir.join("a/sub/loop")).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(dir.join("a"), dir.join("a/sub/loop")).is_ok();
+        let skipped = copy_recursive(&dir.join("a"), &dir.join("b")).unwrap();
+        assert_eq!(skipped, usize::from(linked));
+        assert_eq!(fs::read_to_string(dir.join("b/sub/f.txt")).unwrap(), "x");
+        assert!(!dir.join("b/sub/loop").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn copying_onto_itself_is_refused() {
