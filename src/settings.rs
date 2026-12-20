@@ -1,0 +1,91 @@
+//! Saved preferences and the list of recent comparisons.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Recent {
+    pub kind: String,
+    pub left: String,
+    pub right: String,
+    #[serde(default)]
+    pub base: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Settings {
+    pub dark: bool,
+    pub font_size: f32,
+    pub ignore_case: bool,
+    pub ignore_edge_ws: bool,
+    pub ignore_all_ws: bool,
+    pub ignore_blank_lines: bool,
+    pub patience: bool,
+    pub show_line_numbers: bool,
+    pub ignore_unimportant: bool,
+    pub context_lines: usize,
+    pub folder: crate::foldercmp::FolderOpts,
+    pub recent: Vec<Recent>,
+    pub show_sidebar: bool,
+    pub show_info: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            font_size: 14.0,
+            ignore_case: false,
+            ignore_edge_ws: false,
+            ignore_all_ws: false,
+            ignore_blank_lines: false,
+            patience: false,
+            show_line_numbers: true,
+            ignore_unimportant: true,
+            context_lines: 2,
+            folder: Default::default(),
+            recent: Vec::new(),
+            show_sidebar: true,
+            show_info: true,
+        }
+    }
+}
+
+/// The folder settings are kept in: %APPDATA%\Diffwright on Windows.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("Diffwright"))
+}
+
+fn config_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("settings.json"))
+}
+impl Settings {
+    pub fn load() -> Self {
+        config_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(p) = config_path() else { return };
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(s) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(p, s);
+        }
+    }
+
+    pub fn push_recent(&mut self, r: Recent) {
+        self.recent
+            .retain(|x| !(x.kind == r.kind && x.left == r.left && x.right == r.right && x.base == r.base));
+        self.recent.insert(0, r);
+        self.recent.truncate(12);
+    }
+}

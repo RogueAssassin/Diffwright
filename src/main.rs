@@ -1,0 +1,567 @@
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
+mod about;
+mod chrome;
+mod demo;
+mod diff;
+mod foldercmp;
+mod hexcmp;
+mod home;
+mod icon;
+mod imagecmp;
+mod mergecmp;
+mod panels;
+mod settings;
+mod textcmp;
+mod theme;
+mod util;
+
+use diff::DiffOptions;
+use eframe::egui::{self, RichText};
+use settings::{Recent, Settings};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use theme::Theme;
+
+pub const APP_NAME: &str = "Diffwright";
+const APP_ID: &str = "app.diffwright.compare";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Text,
+    Folder,
+    Hex,
+    Image,
+    Merge,
+}
+
+impl Kind {
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Text => "text",
+            Kind::Folder => "folder",
+            Kind::Hex => "hex",
+            Kind::Image => "image",
+            Kind::Merge => "merge",
+        }
+    }
+    fn from_key(s: &str) -> Option<Kind> {
+        Some(match s {
+            "text" => Kind::Text,
+            "folder" => Kind::Folder,
+            "hex" => Kind::Hex,
+            "image" => Kind::Image,
+            "merge" => Kind::Merge,
+            _ => return None,
+        })
+    }
+}
+
+/// Things a tab asks the application to do.
+pub enum Action {
+    Open(Kind, String, String),
+    OpenRecent(Recent),
+    New(Kind),
+    Demo(Kind),
+}
+
+/// Things the menus and keys ask the comparison in front to do.
+#[derive(Clone, Copy)]
+pub enum Cmd {
+    Next,
+    Prev,
+    /// true: left to right
+    Copy(bool),
+    Swap,
+    Reload,
+    /// true: the right side
+    Save(bool),
+    DiffsOnly,
+    EditMode,
+}
+
+/// Lines for the information panel: a name and its value.
+pub type Info = Vec<(&'static str, String)>;
+
+/// Shared drawing settings handed to every tab.
+pub struct Env {
+    pub pal: util::Palette,
+    pub font: f32,
+    pub line_numbers: bool,
+}
+
+pub(crate) enum Body {
+    Home,
+    Text(Box<textcmp::TextTab>),
+    Folder(Box<foldercmp::FolderTab>),
+    Hex(Box<hexcmp::HexTab>),
+    Image(Box<imagecmp::ImageTab>),
+    Merge(Box<mergecmp::MergeTab>),
+}
+
+impl Body {
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        Some(match self {
+            Body::Home => return None,
+            Body::Text(_) => Kind::Text,
+            Body::Folder(_) => Kind::Folder,
+            Body::Hex(_) => Kind::Hex,
+            Body::Image(_) => Kind::Image,
+            Body::Merge(_) => Kind::Merge,
+        })
+    }
+
+    pub(crate) fn unsaved(&self) -> bool {
+        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty)
+    }
+
+    pub(crate) fn info(&self) -> Info {
+        match self {
+            Body::Home => Vec::new(),
+            Body::Text(t) => t.info(),
+            Body::Folder(t) => t.info(),
+            Body::Hex(t) => t.info(),
+            Body::Image(t) => t.info(),
+            Body::Merge(t) => t.info(),
+        }
+    }
+
+    pub(crate) fn status(&self) -> String {
+        match self {
+            Body::Home => "Drop two files or two folders onto the window to compare them".into(),
+            Body::Text(t) => t.status_line(),
+            Body::Folder(t) => t.status_line(),
+            Body::Hex(t) => t.status_line(),
+            Body::Image(t) => t.status_line(),
+            Body::Merge(t) => t.status_line(),
+        }
+    }
+
+    /// The two paths and kind, to reopen a closed tab.
+    fn recent(&self) -> Option<Recent> {
+        let (left, right, base) = match self {
+            Body::Home => return None,
+            Body::Text(t) => (&t.left_path, &t.right_path, None),
+            Body::Folder(t) => (&t.left, &t.right, None),
+            Body::Hex(t) => (&t.left_path, &t.right_path, None),
+            Body::Image(t) => (&t.left_path, &t.right_path, None),
+            Body::Merge(t) => (&t.left_path, &t.right_path, Some(&t.base_path)),
+        };
+        (!left.is_empty() || !right.is_empty()).then(|| Recent {
+            kind: self.kind().map(Kind::key).unwrap_or_default().into(),
+            left: left.clone(),
+            right: right.clone(),
+            base: base.cloned().unwrap_or_default(),
+        })
+    }
+}
+
+pub(crate) struct Tab {
+    pub(crate) id: u64,
+    pub(crate) body: Body,
+}
+
+impl Tab {
+    pub(crate) fn title(&self) -> String {
+        match &self.body {
+            Body::Home => "Home".into(),
+            Body::Text(t) => t.title(),
+            Body::Folder(t) => t.title(),
+            Body::Hex(t) => t.title(),
+            Body::Image(t) => t.title(),
+            Body::Merge(t) => t.title(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cli {
+    screenshot: Option<String>,
+    demo: Option<Kind>,
+    /// with --screenshot: run these commands first, e.g. --show about
+    show: Vec<String>,
+    positional: Vec<String>,
+}
+
+fn parse_args() -> Cli {
+    let mut cli = Cli::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--screenshot" => cli.screenshot = it.next(),
+            "--demo" => cli.demo = it.next().and_then(|s| Kind::from_key(&s)),
+            "--show" => cli.show.extend(it.next()),
+            // used when making installers: --export-icon icon.png 256
+            "--export-icon" => {
+                let (Some(p), size) = (it.next(), it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(256)) else {
+                    std::process::exit(2);
+                };
+                let icon = icon::app_icon(size.clamp(16, 1024));
+                let saved = image::RgbaImage::from_raw(icon.width, icon.height, icon.rgba).map(|img| img.save(&p));
+                std::process::exit(if matches!(saved, Some(Ok(()))) { 0 } else { 1 });
+            }
+            _ => cli.positional.push(a),
+        }
+    }
+    cli
+}
+
+struct ShotState {
+    frames: u32,
+    requested: bool,
+    path: String,
+    result: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
+}
+
+pub(crate) struct App {
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active: usize,
+    next_id: u64,
+    pub(crate) settings: Settings,
+    persist: bool,
+    pub(crate) theme: Theme,
+    pub(crate) show_settings: bool,
+    pub(crate) show_about: bool,
+    pub(crate) quick_left: String,
+    pub(crate) quick_right: String,
+    applied: Option<(bool, u32)>,
+    shot: Option<ShotState>,
+    show_on_start: Vec<String>,
+    pub(crate) message: String,
+    pub(crate) closed: Vec<Recent>,
+    /// Waiting for the user to agree to lose changes: a tab id, or None for exit.
+    pub(crate) confirm: Option<Option<u64>>,
+    pub(crate) quit_anyway: bool,
+}
+
+impl App {
+    fn new(cli: Cli) -> Self {
+        let persist = cli.screenshot.is_none();
+        let settings = if persist { Settings::load() } else { Settings::default() };
+        let mut app = App {
+            tabs: vec![],
+            active: 0,
+            next_id: 1,
+            theme: Theme::new(settings.dark),
+            settings,
+            persist,
+            show_settings: false,
+            show_about: false,
+            quick_left: String::new(),
+            quick_right: String::new(),
+            applied: None,
+            shot: cli.screenshot.map(|path| ShotState { frames: 0, requested: false, path, result: Arc::new(Mutex::new(None)) }),
+            show_on_start: cli.show,
+            message: String::new(),
+            closed: Vec::new(),
+            confirm: None,
+            quit_anyway: false,
+        };
+        app.push(Body::Home);
+        if let Some(k) = cli.demo {
+            app.demo(k);
+        } else {
+            app.take_paths(cli.positional);
+        }
+        app
+    }
+
+    fn push(&mut self, body: Body) {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab { id, body });
+        self.active = self.tabs.len() - 1;
+    }
+
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        self.tabs[self.active].body.kind()
+    }
+
+    /// Closes a tab; asks first when it holds unsaved text. The Home tab stays.
+    pub(crate) fn close_tab(&mut self, i: usize, discard: bool) {
+        if i == 0 || i >= self.tabs.len() {
+            return;
+        }
+        if !discard && self.tabs[i].body.unsaved() {
+            self.confirm = Some(Some(self.tabs[i].id));
+            return;
+        }
+        let tab = self.tabs.remove(i);
+        self.closed.extend(tab.body.recent());
+        if self.active > i || self.active >= self.tabs.len() {
+            self.active -= 1;
+        }
+    }
+
+    /// Paths from the command line, a drop or the Open dialog.
+    pub(crate) fn take_paths(&mut self, paths: Vec<String>) {
+        if paths.len() >= 2 {
+            self.open_auto(&paths[0], &paths[1]);
+        } else if let Some(p) = paths.into_iter().next() {
+            if self.quick_left.is_empty() {
+                self.quick_left = p;
+            } else {
+                self.quick_right = p;
+            }
+            self.active = 0;
+        }
+    }
+
+    fn opts(&self) -> DiffOptions {
+        DiffOptions {
+            ignore_case: self.settings.ignore_case,
+            ignore_edge_ws: self.settings.ignore_edge_ws,
+            ignore_all_ws: self.settings.ignore_all_ws,
+            ignore_blank_lines: self.settings.ignore_blank_lines,
+            ignore_unimportant: self.settings.ignore_unimportant,
+        }
+    }
+
+    fn open(&mut self, kind: Kind, l: &str, r: &str, record: bool) {
+        let body = match kind {
+            Kind::Text => {
+                let mut t = textcmp::TextTab::new(l, r, self.opts(), self.settings.patience);
+                t.context_lines = self.settings.context_lines;
+                Body::Text(Box::new(t))
+            }
+            Kind::Folder => Body::Folder(Box::new(foldercmp::FolderTab::new(l, r, self.settings.folder))),
+            Kind::Hex => Body::Hex(Box::new(hexcmp::HexTab::new(l, r))),
+            Kind::Image => Body::Image(Box::new(imagecmp::ImageTab::new(l, r))),
+            Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
+        };
+        if record && (!l.is_empty() || !r.is_empty()) {
+            self.settings.push_recent(Recent { kind: kind.key().into(), left: l.into(), right: r.into(), base: String::new() });
+        }
+        self.push(body);
+    }
+
+    pub(crate) fn open_auto(&mut self, l: &str, r: &str) {
+        let (lp, rp) = (Path::new(l), Path::new(r));
+        self.message.clear();
+        if lp.is_dir() && rp.is_dir() {
+            self.open(Kind::Folder, l, r, true);
+        } else if lp.is_file() && rp.is_file() {
+            let kind = if util::is_image(l) && util::is_image(r) {
+                Kind::Image
+            } else if util::looks_binary(lp) || util::looks_binary(rp) {
+                Kind::Hex
+            } else {
+                Kind::Text
+            };
+            self.open(kind, l, r, true);
+        } else {
+            self.message = "Pick two files or two folders (both of the same kind).".into();
+        }
+    }
+
+    fn demo(&mut self, kind: Kind) {
+        let body = match kind {
+            Kind::Text => Body::Text(Box::new(textcmp::TextTab::from_text(demo::LEFT_CODE, demo::RIGHT_CODE, self.opts()))),
+            Kind::Folder => {
+                let (l, r) = demo::make_folders();
+                Body::Folder(Box::new(foldercmp::FolderTab::new(&l, &r, self.settings.folder)))
+            }
+            Kind::Hex => {
+                let (l, r) = demo::hex_pair();
+                Body::Hex(Box::new(hexcmp::HexTab::from_bytes(l, r)))
+            }
+            Kind::Image => {
+                let (l, r) = demo::image_pair();
+                Body::Image(Box::new(imagecmp::ImageTab::from_images(l, r)))
+            }
+            Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::from_text(demo::BASE_CODE, demo::LEFT_CODE, demo::MERGE_RIGHT))),
+        };
+        self.push(body);
+    }
+
+    pub(crate) fn handle(&mut self, a: Action) {
+        match a {
+            Action::Open(k, l, r) => self.open(k, &l, &r, true),
+            Action::OpenRecent(r) => {
+                if let Some(k) = Kind::from_key(&r.kind) {
+                    if k == Kind::Merge {
+                        self.push(Body::Merge(Box::new(mergecmp::MergeTab::new(&r.base, &r.left, &r.right))));
+                    } else {
+                        self.open(k, &r.left, &r.right, true);
+                    }
+                }
+            }
+            Action::New(Kind::Merge) => self.push(Body::Merge(Box::new(mergecmp::MergeTab::new("", "", "")))),
+            Action::New(k) => self.open(k, "", "", false),
+            Action::Demo(k) => self.demo(k),
+        }
+    }
+
+    pub(crate) fn command(&mut self, cmd: Cmd) {
+        match &mut self.tabs[self.active].body {
+            Body::Home => {}
+            Body::Text(t) => t.command(cmd),
+            Body::Folder(t) => t.command(cmd),
+            Body::Hex(t) => t.command(cmd),
+            Body::Image(t) => t.command(cmd),
+            Body::Merge(t) => t.command(cmd),
+        }
+    }
+
+    pub(crate) fn body_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers };
+        let idx = self.active;
+        let id = self.tabs[idx].id;
+        ui.push_id(id, |ui| {
+            // Take the body out so `self` stays usable for the Home page.
+            let mut body = std::mem::replace(&mut self.tabs[idx].body, Body::Home);
+            match &mut body {
+                Body::Home => self.home(ui, actions),
+                Body::Text(t) => t.ui(ui, &env),
+                Body::Folder(t) => t.ui(ui, &env, actions),
+                Body::Hex(t) => t.ui(ui, &env),
+                Body::Image(t) => t.ui(ui),
+                Body::Merge(t) => t.ui(ui, &env),
+            }
+            self.tabs[idx].body = body;
+        });
+    }
+
+    pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Comparison Defaults").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label(RichText::new("New text comparisons").strong());
+            ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");
+            ui.add_enabled_ui(self.settings.ignore_unimportant, |ui| {
+                ui.checkbox(&mut self.settings.ignore_case, "Case");
+                ui.checkbox(&mut self.settings.ignore_edge_ws, "Spaces at line edges");
+                ui.checkbox(&mut self.settings.ignore_all_ws, "All spaces");
+                ui.checkbox(&mut self.settings.ignore_blank_lines, "Blank lines");
+            });
+            ui.checkbox(&mut self.settings.patience, "Use the patience algorithm");
+            ui.horizontal(|ui| {
+                ui.label("Number of context lines:");
+                ui.add(egui::DragValue::new(&mut self.settings.context_lines).range(0..=50));
+            });
+            ui.separator();
+            ui.label(RichText::new("New folder comparisons").strong());
+            foldercmp::rules_ui(ui, &mut self.settings.folder);
+        });
+        self.show_settings = open;
+    }
+
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let key = (self.settings.dark, (self.settings.font_size * 10.0) as u32);
+        if self.applied != Some(key) {
+            self.applied = Some(key);
+            self.theme = Theme::new(self.settings.dark);
+            self.theme.apply(ctx, self.settings.font_size);
+        }
+    }
+
+    fn screenshot_step(&mut self, ctx: &egui::Context) {
+        if self.shot.is_some() {
+            for id in std::mem::take(&mut self.show_on_start) {
+                self.run(ctx, &id);
+            }
+        }
+        let Some(s) = self.shot.as_mut() else { return };
+        ctx.request_repaint();
+        s.frames += 1;
+        if !s.requested && s.frames >= 120 {
+            s.requested = true;
+            let slot = s.result.clone();
+            ctx.request_screenshot(move |img| {
+                *slot.lock().unwrap() = Some(img);
+            });
+        }
+        let got = s.result.lock().unwrap().take();
+        if let Some(img) = got {
+            let [w, h] = img.resolution();
+            let bytes: Vec<u8> = img.pixels().iter().flat_map(|p| p.to_array()).collect();
+            if let Some(dir) = Path::new(&s.path).parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let ok = image::save_buffer(&s.path, &bytes, w as u32, h as u32, image::ColorType::Rgba8).is_ok();
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+        if s.frames > 2400 {
+            std::process::exit(2);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.apply_theme(&ctx);
+        self.screenshot_step(&ctx);
+
+        // closing the window with unsaved text asks first
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quit_anyway && self.tabs.iter().any(|t| t.body.unsaved()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm = Some(None);
+        }
+
+        let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
+        if !dropped.is_empty() {
+            self.take_paths(dropped);
+        }
+        self.shortcuts(&ctx);
+
+        let mut actions: Vec<Action> = Vec::new();
+        self.draw_panels(ui, &mut actions);
+        for a in actions {
+            self.handle(a);
+        }
+    }
+
+    fn on_exit(&mut self) {
+        if self.persist {
+            self.settings.save();
+        }
+    }
+}
+
+/// Groups the window with its installed shortcut on the Windows taskbar.
+fn set_app_id() {
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
+        }
+        let id: Vec<u16> = APP_ID.encode_utf16().chain([0]).collect();
+        // SAFETY: `id` is a NUL-terminated UTF-16 string that outlives the call.
+        unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+    }
+}
+
+fn main() -> eframe::Result {
+    let cli = parse_args();
+    let shot = cli.screenshot.is_some();
+    set_app_id();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Diffwright File Compare")
+        .with_app_id("diffwright")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([800.0, 520.0])
+        .with_icon(icon::app_icon(256))
+        .with_drag_and_drop(true);
+    if shot {
+        // a check runs in the background: never take focus, stay behind other windows
+        viewport = viewport.with_active(false);
+        #[cfg(target_os = "windows")]
+        {
+            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(move |cc| {
+            theme::load_fonts(&cc.egui_ctx);
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+            Ok(Box::new(App::new(cli)))
+        }),
+    )
+}

@@ -1,0 +1,880 @@
+//! Folder comparison: recursive scan in the background, filters, copy and delete.
+
+use crate::util;
+use crate::{Action, Cmd, Env, Info, Kind};
+use eframe::egui::{self, Align2, FontId, Key, Panel, Pos2, Rect, ScrollArea, Sense, TextEdit, Vec2};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::SystemTime;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Same,
+    Different,
+    LeftOnly,
+    RightOnly,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Meta {
+    pub size: u64,
+    pub mtime: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub rel: String,
+    pub name: String,
+    pub depth: usize,
+    pub is_dir: bool,
+    pub l: Option<Meta>,
+    pub r: Option<Meta>,
+    /// Real paths on each side (names can differ when extensions are aligned).
+    pub lpath: Option<PathBuf>,
+    pub rpath: Option<PathBuf>,
+    pub status: Status,
+    /// For differing files: Some(true) when the left copy is newer.
+    pub left_newer: Option<bool>,
+    /// Index one past the last descendant (for folders).
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Differences,
+    Same,
+    LeftOnly,
+    RightOnly,
+}
+
+pub struct FolderTab {
+    pub left: String,
+    pub right: String,
+    pub opts: FolderOpts,
+    filter: Filter,
+    entries: Vec<Entry>,
+    collapsed: HashSet<String>,
+    selected: Option<usize>,
+    rx: Option<Receiver<Result<Vec<Entry>, String>>>,
+    status: String,
+    pending_delete: Option<(usize, bool)>,
+    name_filter: String,
+    /// The folders of the last scan; copy and delete act on these, not on a half-typed path.
+    scanned: [Option<PathBuf>; 2],
+    pending: Vec<Cmd>,
+}
+
+fn meta_of(p: &Path) -> Option<Meta> {
+    let m = fs::metadata(p).ok()?;
+    Some(Meta { size: m.len(), mtime: m.modified().ok() })
+}
+
+fn same_contents(a: &Path, b: &Path) -> bool {
+    let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let mut ba = vec![0u8; 64 * 1024];
+    let mut bb = vec![0u8; 64 * 1024];
+    loop {
+        let na = fa.read(&mut ba).unwrap_or(0);
+        let mut nb = 0;
+        // fill bb with exactly na bytes
+        while nb < na {
+            match fb.read(&mut bb[nb..na]) {
+                Ok(0) | Err(_) => break,
+                Ok(k) => nb += k,
+            }
+        }
+        if na != nb || ba[..na] != bb[..nb] {
+            return false;
+        }
+        if na == 0 {
+            return true;
+        }
+    }
+}
+
+fn list_dir(p: &Path) -> Vec<(String, bool)> {
+    let mut v = Vec::new();
+    if let Ok(rd) = fs::read_dir(p) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            v.push((name, is_dir));
+        }
+    }
+    v
+}
+
+/// Rules for deciding whether two files are the same: size, timestamps (with a tolerance in seconds,
+/// daylight-saving and time-zone allowances), filename case, and aligning names with different extensions.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct FolderOpts {
+    pub use_size: bool,
+    pub use_time: bool,
+    pub tolerance_secs: u32,
+    pub ignore_dst: bool,
+    pub ignore_tz: bool,
+    pub case_sensitive: bool,
+    pub align_ext: bool,
+    /// Compare file contents byte by byte instead of the quick tests.
+    pub contents: bool,
+}
+
+impl Default for FolderOpts {
+    fn default() -> Self {
+        Self {
+            use_size: true,
+            use_time: true,
+            tolerance_secs: 2,
+            ignore_dst: false,
+            ignore_tz: false,
+            case_sensitive: false,
+            align_ext: false,
+            contents: false,
+        }
+    }
+}
+
+pub const MAX_TOLERANCE_SECS: u32 = 32767;
+
+/// Checkboxes for the comparison rules; returns true when anything changed.
+pub fn rules_ui(ui: &mut egui::Ui, o: &mut FolderOpts) -> bool {
+    let mut ch = false;
+    ui.label("Quick tests");
+    ch |= ui.checkbox(&mut o.use_size, "Compare file size").changed();
+    ch |= ui.checkbox(&mut o.use_time, "Compare timestamps").changed();
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        ch |= ui
+            .add_enabled(
+                o.use_time,
+                egui::DragValue::new(&mut o.tolerance_secs).range(0..=MAX_TOLERANCE_SECS).suffix(" second tolerance"),
+            )
+            .changed();
+    });
+    ch |= ui.add_enabled(o.use_time, egui::Checkbox::new(&mut o.ignore_dst, "Ignore daylight-saving (1 hour) differences")).changed();
+    ch |= ui.add_enabled(o.use_time, egui::Checkbox::new(&mut o.ignore_tz, "Ignore timezone differences")).changed();
+    ui.separator();
+    ch |= ui.checkbox(&mut o.contents, "Compare file contents instead (byte by byte)").changed();
+    ui.separator();
+    ch |= ui.checkbox(&mut o.case_sensitive, "Compare filename case").changed();
+    ch |= ui.checkbox(&mut o.align_ext, "Align filenames with different extensions").changed();
+    ch
+}
+
+/// Are two modification times "the same" under the options? `d` is the absolute difference in seconds.
+fn time_equal(d: u64, o: &FolderOpts) -> bool {
+    let tol = o.tolerance_secs as u64;
+    if d <= tol {
+        return true;
+    }
+    if o.ignore_dst && d.abs_diff(3600) <= tol {
+        return true;
+    }
+    if o.ignore_tz {
+        // whole-hour offsets up to a day
+        let m = d % 3600;
+        if d <= 24 * 3600 + tol && (m <= tol || 3600 - m <= tol) {
+            return true;
+        }
+    }
+    false
+}
+
+fn stem_of(name: &str) -> String {
+    let p = Path::new(name);
+    p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_else(|| name.to_lowercase())
+}
+
+type NameEntry = Option<(String, bool)>;
+
+fn pair_names(ln: &[(String, bool)], rn: &[(String, bool)], o: &FolderOpts) -> Vec<(NameEntry, NameEntry)> {
+    let eq = |a: &str, b: &str| if o.case_sensitive { a == b } else { a.to_lowercase() == b.to_lowercase() };
+    let mut used = vec![false; rn.len()];
+    let mut pairs: Vec<(NameEntry, NameEntry)> = Vec::new();
+    for (n, d) in ln {
+        match rn.iter().enumerate().position(|(j, (x, _))| !used[j] && eq(x, n)) {
+            Some(j) => {
+                used[j] = true;
+                pairs.push((Some((n.clone(), *d)), Some(rn[j].clone())));
+            }
+            None => pairs.push((Some((n.clone(), *d)), None)),
+        }
+    }
+    for (j, e) in rn.iter().enumerate() {
+        if !used[j] {
+            pairs.push((None, Some(e.clone())));
+        }
+    }
+    if o.align_ext {
+        let lonly: Vec<usize> = (0..pairs.len()).filter(|&i| pairs[i].1.is_none() && !pairs[i].0.as_ref().unwrap().1).collect();
+        let ronly: Vec<usize> = (0..pairs.len()).filter(|&i| pairs[i].0.is_none() && !pairs[i].1.as_ref().unwrap().1).collect();
+        let mut drop = vec![false; pairs.len()];
+        for &i in &lonly {
+            let s = stem_of(&pairs[i].0.as_ref().unwrap().0);
+            if let Some(&k) = ronly.iter().find(|&&k| !drop[k] && stem_of(&pairs[k].1.as_ref().unwrap().0) == s) {
+                pairs[i].1 = pairs[k].1.clone();
+                drop[k] = true;
+            }
+        }
+        let mut idx = 0;
+        pairs.retain(|_| {
+            let keep = !drop[idx];
+            idx += 1;
+            keep
+        });
+    }
+    pairs.sort_by(|a, b| {
+        let da = a.0.as_ref().or(a.1.as_ref()).unwrap();
+        let db = b.0.as_ref().or(b.1.as_ref()).unwrap();
+        let (dira, dirb) = (da.1, db.1);
+        dirb.cmp(&dira).then_with(|| da.0.to_lowercase().cmp(&db.0.to_lowercase()))
+    });
+    pairs
+}
+
+fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &FolderOpts, out: &mut Vec<Entry>) {
+    let ln = l.as_deref().map(list_dir).unwrap_or_default();
+    let rn = r.as_deref().map(list_dir).unwrap_or_default();
+    for (lf, rf) in pair_names(&ln, &rn, o) {
+        let name = lf.as_ref().or(rf.as_ref()).map(|x| x.0.clone()).unwrap();
+        let lp = lf.as_ref().and_then(|(n, _)| l.as_ref().map(|d| d.join(n)));
+        let rp = rf.as_ref().and_then(|(n, _)| r.as_ref().map(|d| d.join(n)));
+        let l_dir = lf.as_ref().map(|x| x.1);
+        let r_dir = rf.as_ref().map(|x| x.1);
+        let relp = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let mismatch = matches!((l_dir, r_dir), (Some(a), Some(b)) if a != b);
+        let is_dir = (l_dir.unwrap_or(false) || r_dir.unwrap_or(false)) && !mismatch;
+        let idx = out.len();
+        let mut e = Entry {
+            rel: relp.clone(),
+            name: name.clone(),
+            depth,
+            is_dir,
+            l: lp.as_ref().and_then(|p| meta_of(p)),
+            r: rp.as_ref().and_then(|p| meta_of(p)),
+            lpath: lp.clone(),
+            rpath: rp.clone(),
+            status: Status::Same,
+            left_newer: None,
+            end: idx + 1,
+        };
+        if e.is_dir {
+            if let Some(m) = e.l.as_mut() {
+                m.size = 0;
+            }
+            if let Some(m) = e.r.as_mut() {
+                m.size = 0;
+            }
+            out.push(e);
+            let lsub = if l_dir == Some(true) { lp.clone() } else { None };
+            let rsub = if r_dir == Some(true) { rp.clone() } else { None };
+            walk(lsub, rsub, &relp, depth + 1, o, out);
+            let end = out.len();
+            let any_diff = out[idx + 1..end].iter().any(|c| !c.is_dir && c.status != Status::Same);
+            out[idx].status = match (l_dir.is_some(), r_dir.is_some()) {
+                (true, false) => Status::LeftOnly,
+                (false, true) => Status::RightOnly,
+                _ if any_diff => Status::Different,
+                _ => Status::Same,
+            };
+            out[idx].end = end;
+        } else {
+            e.status = match (e.l, e.r) {
+                (Some(_), None) => Status::LeftOnly,
+                (None, Some(_)) => Status::RightOnly,
+                (Some(a), Some(b)) => {
+                    if mismatch {
+                        Status::Different
+                    } else if o.contents {
+                        if a.size == b.size && same_contents(lp.as_ref().unwrap(), rp.as_ref().unwrap()) {
+                            Status::Same
+                        } else {
+                            Status::Different
+                        }
+                    } else {
+                        let size_ok = !o.use_size || a.size == b.size;
+                        let time_ok = !o.use_time
+                            || match (a.mtime, b.mtime) {
+                                (Some(x), Some(y)) => {
+                                    let d = x.duration_since(y).unwrap_or_else(|e| e.duration()).as_secs();
+                                    time_equal(d, o)
+                                }
+                                _ => true,
+                            };
+                        if size_ok && time_ok { Status::Same } else { Status::Different }
+                    }
+                }
+                (None, None) => Status::Same,
+            };
+            if e.status == Status::Different {
+                if let (Some(a), Some(b)) = (e.l, e.r) {
+                    if let (Some(x), Some(y)) = (a.mtime, b.mtime) {
+                        if x != y {
+                            e.left_newer = Some(x > y);
+                        }
+                    }
+                }
+            }
+            out.push(e);
+        }
+    }
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for e in fs::read_dir(src)? {
+            let e = e?;
+            copy_recursive(&e.path(), &dst.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst).map(|_| ())
+    }
+}
+
+/// True when copying one onto the other would destroy data: the same file, or one inside the other.
+fn overlaps(a: &Path, b: &Path) -> bool {
+    // the target may not exist yet, so resolve its nearest existing parent
+    let real = |p: &Path| {
+        p.ancestors()
+            .find_map(|d| fs::canonicalize(d).ok().map(|c| c.join(p.strip_prefix(d).unwrap_or(Path::new("")))))
+            .unwrap_or_else(|| p.to_path_buf())
+    };
+    let (a, b) = (real(a), real(b));
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+impl FolderTab {
+    pub fn new(left: &str, right: &str, opts: FolderOpts) -> Self {
+        let mut t = Self {
+            left: left.into(),
+            right: right.into(),
+            opts,
+            filter: Filter::All,
+            entries: vec![],
+            collapsed: HashSet::new(),
+            selected: None,
+            rx: None,
+            status: String::new(),
+            pending_delete: None,
+            name_filter: String::new(),
+            scanned: [None, None],
+            pending: Vec::new(),
+        };
+        t.refresh();
+        t
+    }
+
+    pub fn title(&self) -> String {
+        format!("{} ↔ {}", util::file_name(&self.left), util::file_name(&self.right))
+    }
+
+    pub fn refresh(&mut self) {
+        let (l, r, opts) = (self.left.trim().to_string(), self.right.trim().to_string(), self.opts);
+        if l.is_empty() && r.is_empty() {
+            self.status = "Choose two folders to compare".into();
+            return;
+        }
+        let lp = (!l.is_empty()).then(|| PathBuf::from(&l));
+        let rp = (!r.is_empty()).then(|| PathBuf::from(&r));
+        for p in [&lp, &rp].into_iter().flatten() {
+            if !p.is_dir() {
+                self.status = format!("Not a folder: {}", p.display());
+                return;
+            }
+        }
+        self.scanned = [lp.clone(), rp.clone()];
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            walk(lp, rp, "", 0, &opts, &mut out);
+            let _ = tx.send(Ok(out));
+        });
+        self.rx = Some(rx);
+        self.status = "Scanning…".into();
+    }
+
+    fn poll(&mut self) {
+        if let Some(rx) = &self.rx {
+            if let Ok(res) = rx.try_recv() {
+                match res {
+                    Ok(v) => {
+                        self.entries = v;
+                        self.status.clear();
+                    }
+                    Err(e) => self.status = e,
+                }
+                self.rx = None;
+                self.selected = None;
+            }
+        }
+    }
+
+    fn passes(&self, e: &Entry) -> bool {
+        match self.filter {
+            Filter::All => true,
+            Filter::Differences => e.status != Status::Same,
+            Filter::Same => e.status == Status::Same,
+            Filter::LeftOnly => e.status == Status::LeftOnly,
+            Filter::RightOnly => e.status == Status::RightOnly,
+        }
+    }
+
+    fn visible(&self) -> Vec<usize> {
+        let n = self.entries.len();
+        let q = self.name_filter.to_lowercase();
+        let mut ok = vec![false; n];
+        for i in (0..n).rev() {
+            let e = &self.entries[i];
+            ok[i] = if e.is_dir {
+                (i + 1..e.end).any(|j| ok[j] && !self.entries[j].is_dir)
+                    || (self.filter == Filter::All && q.is_empty())
+            } else {
+                self.passes(e) && (q.is_empty() || e.name.to_lowercase().contains(&q))
+            };
+        }
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < n {
+            if ok[i] {
+                out.push(i);
+                if self.entries[i].is_dir && self.collapsed.contains(&self.entries[i].rel) {
+                    i = self.entries[i].end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn counts(&self) -> [usize; 4] {
+        let mut c = [0; 4];
+        for e in self.entries.iter().filter(|e| !e.is_dir) {
+            c[match e.status {
+                Status::Same => 0,
+                Status::Different => 1,
+                Status::LeftOnly => 2,
+                Status::RightOnly => 3,
+            }] += 1;
+        }
+        c
+    }
+
+    /// Where an entry is (or would be) on one side; None when that side has no folder.
+    fn path_of(&self, e: &Entry, left: bool) -> Option<PathBuf> {
+        if let Some(p) = if left { &e.lpath } else { &e.rpath } {
+            return Some(p.clone());
+        }
+        let mut p = self.scanned[if left { 0 } else { 1 }].clone()?;
+        for part in e.rel.split('/') {
+            p.push(part);
+        }
+        Some(p)
+    }
+
+    fn copy_entry(&mut self, idx: usize, to_right: bool) {
+        let Some(e) = self.entries.get(idx).cloned() else { return };
+        let (Some(src), Some(dst)) = (self.path_of(&e, to_right), self.path_of(&e, !to_right)) else {
+            self.status = "Choose a folder on both sides first".into();
+            return;
+        };
+        if !src.exists() {
+            self.status = "Nothing to copy from that side".into();
+            return;
+        }
+        if overlaps(&src, &dst) {
+            self.status = "Not copied: both sides are the same item, or one is inside the other".into();
+            return;
+        }
+        match copy_recursive(&src, &dst) {
+            Ok(()) => {
+                self.status = format!("Copied {}", e.name);
+                self.refresh();
+            }
+            Err(err) => self.status = format!("Copy failed: {err}"),
+        }
+    }
+
+    fn delete_entry(&mut self, idx: usize, left: bool) {
+        let Some(e) = self.entries.get(idx).cloned() else { return };
+        let Some(p) = self.path_of(&e, left) else {
+            self.status = "There is no folder on that side".into();
+            return;
+        };
+        let res = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+        match res {
+            Ok(()) => {
+                self.status = format!("Deleted {}", e.name);
+                self.refresh();
+            }
+            Err(err) => self.status = format!("Delete failed: {err}"),
+        }
+    }
+
+    pub fn command(&mut self, cmd: Cmd) {
+        self.pending.push(cmd);
+    }
+
+    pub fn info(&self) -> Info {
+        let c = self.counts();
+        let root = |i: usize| self.scanned[i].as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Not chosen".into());
+        let mut rows = vec![
+            ("Left folder", root(0)),
+            ("Right folder", root(1)),
+            ("Files", format!("{} same, {} different", c[0], c[1])),
+            ("On one side only", format!("{} left, {} right", c[2], c[3])),
+        ];
+        if let Some(e) = self.selected.and_then(|i| self.entries.get(i)) {
+            rows.push(("Selected", e.rel.clone()));
+            for (label, m) in [("Selected, left", e.l), ("Selected, right", e.r)] {
+                if let Some(m) = m {
+                    let size = if e.is_dir { "Folder".to_string() } else { util::human_size(m.size) };
+                    rows.push((label, format!("{size}, {} UTC", util::fmt_time(m.mtime))));
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn status_line(&self) -> String {
+        let c = self.counts();
+        let mut s = format!("{} same · {} different · {} left only · {} right only", c[0], c[1], c[2], c[3]);
+        if !self.status.is_empty() {
+            s.push_str("   ·   ");
+            s.push_str(&self.status);
+        }
+        s
+    }
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.poll();
+        if self.rx.is_some() {
+            ui.ctx().request_repaint();
+        }
+        let mut refresh = false;
+        for cmd in std::mem::take(&mut self.pending) {
+            match cmd {
+                Cmd::Reload => refresh = true,
+                Cmd::Swap => {
+                    std::mem::swap(&mut self.left, &mut self.right);
+                    refresh = true;
+                }
+                Cmd::Copy(to_right) => {
+                    if let Some(i) = self.selected {
+                        self.copy_entry(i, to_right);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Panel::top(ui.scope_id().with("fld_top")).show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.columns(2, |cols| {
+                for (idx, col) in cols.iter_mut().enumerate() {
+                    col.horizontal(|ui| {
+                        let w = (ui.available_width() - 80.0).max(60.0);
+                        let path = if idx == 1 { &mut self.right } else { &mut self.left };
+                        let resp = ui.add(
+                            TextEdit::singleline(path)
+                                .desired_width(w)
+                                .hint_text(if idx == 1 { "Right folder" } else { "Left folder" }),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            refresh = true;
+                        }
+                        if ui.button("Browse…").clicked() {
+                            if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                                *path = p.to_string_lossy().into_owned();
+                                refresh = true;
+                            }
+                        }
+                    });
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Refresh").on_hover_text("F5").clicked() {
+                    refresh = true;
+                }
+                ui.menu_button("Comparison rules ▾", |ui| {
+                    if rules_ui(ui, &mut self.opts) {
+                        refresh = true;
+                    }
+                });
+                ui.separator();
+                for (f, label) in [
+                    (Filter::All, "All"),
+                    (Filter::Differences, "Differences"),
+                    (Filter::Same, "Same"),
+                    (Filter::LeftOnly, "Left only"),
+                    (Filter::RightOnly, "Right only"),
+                ] {
+                    ui.selectable_value(&mut self.filter, f, label);
+                }
+                ui.separator();
+                ui.add(TextEdit::singleline(&mut self.name_filter).desired_width(120.0).hint_text("Filter by name"));
+                ui.separator();
+                let sel = self.selected;
+                let can = sel.is_some();
+                if ui.add_enabled(can, egui::Button::new("Copy to right ▶")).clicked() {
+                    if let Some(i) = sel {
+                        self.copy_entry(i, true);
+                    }
+                }
+                if ui.add_enabled(can, egui::Button::new("◀ Copy to left")).clicked() {
+                    if let Some(i) = sel {
+                        self.copy_entry(i, false);
+                    }
+                }
+                if ui.add_enabled(can, egui::Button::new("Delete left…")).clicked() {
+                    self.pending_delete = sel.map(|i| (i, true));
+                }
+                if ui.add_enabled(can, egui::Button::new("Delete right…")).clicked() {
+                    self.pending_delete = sel.map(|i| (i, false));
+                }
+                ui.separator();
+                if ui.button("Collapse all").clicked() {
+                    self.collapsed = self.entries.iter().filter(|e| e.is_dir).map(|e| e.rel.clone()).collect();
+                }
+                if ui.button("Expand all").clicked() {
+                    self.collapsed.clear();
+                }
+            });
+            ui.add_space(2.0);
+        });
+        if refresh {
+            self.refresh();
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let vis = self.visible();
+            let font = FontId::proportional(env.font);
+            let row_h = (env.font * 1.6).ceil();
+            let w = ui.available_width();
+            // column layout (fractions of width)
+            let cols = [0.38, 0.09, 0.13, 0.07, 0.09, 0.13];
+            let xs: Vec<f32> = cols
+                .iter()
+                .scan(0.0f32, |acc, f| {
+                    let x = *acc;
+                    *acc += f * w;
+                    Some(x)
+                })
+                .collect();
+            // header
+            let (hrect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+            for (i, h) in ["Name", "Left size", "Left modified", "", "Right size", "Right modified"].iter().enumerate() {
+                ui.painter().text(
+                    Pos2::new(hrect.min.x + xs[i] + 6.0, hrect.center().y),
+                    Align2::LEFT_CENTER,
+                    h,
+                    FontId::proportional(env.font * 0.9),
+                    env.pal.muted,
+                );
+            }
+            ui.separator();
+            let mut open_pair: Option<(String, String)> = None;
+            let mut toggle: Option<String> = None;
+            let mut select: Option<usize> = None;
+            let mut ctx_action: Option<(usize, u8)> = None;
+            ScrollArea::vertical().auto_shrink(false).show_rows(ui, row_h, vis.len(), |ui, range| {
+                for vi in range {
+                    let ei = vis[vi];
+                    let e = &self.entries[ei];
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
+                    let p = ui.painter();
+                    let bg = match e.status {
+                        Status::Same => None,
+                        Status::Different => Some(env.pal.changed_bg),
+                        Status::LeftOnly => Some(env.pal.left_only_bg),
+                        Status::RightOnly => Some(env.pal.right_only_bg),
+                    };
+                    if self.selected == Some(ei) {
+                        p.rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+                    } else if let Some(c) = bg {
+                        p.rect_filled(rect, 0.0, c);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    }
+                    let tc = ui.visuals().text_color();
+                    let indent = e.depth as f32 * 16.0;
+                    let mut label = String::new();
+                    if e.is_dir {
+                        label.push_str(if self.collapsed.contains(&e.rel) { "▸ " } else { "▾ " });
+                    } else {
+                        label.push_str("  ");
+                    }
+                    label.push_str(&e.name);
+                    if e.is_dir {
+                        label.push('/');
+                    }
+                    let text_y = rect.center().y;
+                    let clip = Rect::from_min_max(
+                        Pos2::new(rect.min.x + xs[0], rect.min.y),
+                        Pos2::new(rect.min.x + xs[1] - 4.0, rect.max.y),
+                    );
+                    p.with_clip_rect(clip).text(
+                        Pos2::new(rect.min.x + xs[0] + 6.0 + indent, text_y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        font.clone(),
+                        tc,
+                    );
+                    let size_txt = |m: &Option<crate::foldercmp::Meta>| match m {
+                        Some(m) if !e.is_dir => util::human_size(m.size),
+                        _ => String::new(),
+                    };
+                    let time_txt = |m: &Option<crate::foldercmp::Meta>| match m {
+                        Some(m) => util::fmt_time(m.mtime),
+                        None => String::new(),
+                    };
+                    let sf = FontId::proportional(env.font * 0.92);
+                    for (col, txt) in [(1, size_txt(&e.l)), (2, time_txt(&e.l)), (4, size_txt(&e.r)), (5, time_txt(&e.r))] {
+                        p.text(Pos2::new(rect.min.x + xs[col] + 6.0, text_y), Align2::LEFT_CENTER, txt, sf.clone(), env.pal.muted);
+                    }
+                    let sym = match e.status {
+                        Status::Same => "=",
+                        Status::Different => match e.left_newer {
+                            Some(true) => "◀ newer",
+                            Some(false) => "newer ▶",
+                            None => "≠",
+                        },
+                        Status::LeftOnly => "◀ only",
+                        Status::RightOnly => "only ▶",
+                    };
+                    p.text(
+                        Pos2::new(rect.min.x + xs[3] + 4.0, text_y),
+                        Align2::LEFT_CENTER,
+                        sym,
+                        FontId::proportional(env.font * 0.85),
+                        env.pal.accent,
+                    );
+                    if resp.clicked() {
+                        select = Some(ei);
+                    }
+                    if resp.double_clicked() {
+                        if e.is_dir {
+                            toggle = Some(e.rel.clone());
+                        } else if e.l.is_some() && e.r.is_some() {
+                            if let (Some(a), Some(b)) = (self.path_of(e, true), self.path_of(e, false)) {
+                                open_pair = Some((a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()));
+                            }
+                        }
+                    }
+                    resp.context_menu(|ui| {
+                        if ui.button("Copy to right").clicked() {
+                            ctx_action = Some((ei, 0));
+                            ui.close();
+                        }
+                        if ui.button("Copy to left").clicked() {
+                            ctx_action = Some((ei, 1));
+                            ui.close();
+                        }
+                        if ui.button("Delete left…").clicked() {
+                            ctx_action = Some((ei, 2));
+                            ui.close();
+                        }
+                        if ui.button("Delete right…").clicked() {
+                            ctx_action = Some((ei, 3));
+                            ui.close();
+                        }
+                    });
+                }
+            });
+            if let Some(i) = select {
+                self.selected = Some(i);
+            }
+            if let Some(r) = toggle {
+                if !self.collapsed.remove(&r) {
+                    self.collapsed.insert(r);
+                }
+            }
+            if let Some((l, r)) = open_pair {
+                let kind = if util::is_image(&l) {
+                    Kind::Image
+                } else if util::looks_binary(Path::new(&l)) {
+                    Kind::Hex
+                } else {
+                    Kind::Text
+                };
+                actions.push(Action::Open(kind, l, r));
+            }
+            if let Some((i, a)) = ctx_action {
+                self.selected = Some(i);
+                match a {
+                    0 => self.copy_entry(i, true),
+                    1 => self.copy_entry(i, false),
+                    2 => self.pending_delete = Some((i, true)),
+                    _ => self.pending_delete = Some((i, false)),
+                }
+            }
+        });
+
+        if let Some((i, left)) = self.pending_delete {
+            let name = self.entries.get(i).map(|e| e.name.clone()).unwrap_or_default();
+            let mut close = false;
+            let mut go = false;
+            egui::Window::new("Confirm delete")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!(
+                        "Permanently delete “{}” from the {} folder? This cannot be undone.",
+                        name,
+                        if left { "left" } else { "right" }
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete").clicked() {
+                            go = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if go {
+                self.delete_entry(i, left);
+                self.pending_delete = None;
+            } else if close {
+                self.pending_delete = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copying_onto_itself_is_refused() {
+        let dir = std::env::temp_dir().join(format!("diffwright-overlap-{}", std::process::id()));
+        fs::create_dir_all(dir.join("a")).unwrap();
+        assert!(overlaps(&dir.join("a"), &dir.join("a")));
+        assert!(overlaps(&dir.join("a"), &dir.join("a").join("new")));
+        assert!(!overlaps(&dir.join("a"), &dir.join("b")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn timestamp_rules() {
+        let o = FolderOpts::default();
+        assert!(time_equal(2, &o));
+        assert!(!time_equal(3, &o));
+        assert!(!time_equal(3600, &o));
+        assert!(time_equal(3600, &FolderOpts { ignore_dst: true, ..o }));
+        assert!(time_equal(5 * 3600 + 1, &FolderOpts { ignore_tz: true, ..o }));
+        assert!(!time_equal(5 * 3600 + 600, &FolderOpts { ignore_tz: true, ..o }));
+        assert!(time_equal(30000, &FolderOpts { tolerance_secs: MAX_TOLERANCE_SECS, ..o }));
+    }
+}

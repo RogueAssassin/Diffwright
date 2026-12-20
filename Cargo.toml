@@ -1,0 +1,63 @@
+[package]
+name = "diffwright"
+version = "1.0.0"
+edition = "2024"
+description = "Diffwright File Compare - free file and folder comparison"
+authors = ["Stephen Feil (RogueAssassin)"]
+homepage = "https://github.com/RogueAssassin"
+license = "MIT"
+
+[dependencies]
+eframe = "0.38.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+similar = "3.3.0"
+
+# Embeds publisher/version details in the Windows .exe
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+# no debug symbols: keeps target/ several times smaller
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Windows installer (NSIS), made with cargo-packager: see BUILDING.md.
+[package.metadata.packager]
+product-name = "Diffwright"
+identifier = "app.diffwright.compare"
+category = "DeveloperTool"
+description = "Free file and folder comparison"
+publisher = "Stephen Feil (RogueAssassin)"
+authors = ["Stephen Feil (RogueAssassin)"]
+homepage = "https://github.com/RogueAssassin"
+copyright = "Copyright (c) 2026 Stephen Feil (RogueAssassin)"
+before-packaging-command = "cargo build --release"
+out-dir = "dist"
+icons = ["packaging/icons/icon-16.png", "packaging/icons/icon-32.png", "packaging/icons/icon-32@2x.png", "packaging/icons/icon-128.png", "packaging/icons/icon-256.png", "packaging/icons/icon-512.png", "packaging/icons/icon-512@2x.png"]
+binaries = [{ path = "diffwright", main = true }]
+formats = ["nsis"]
+resources = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+
+[package.metadata.packager.nsis]
+# Program Files install: what managed-device application control (AppLocker/WDAC) expects.
+installer-mode = "perMachine"
+installer-icon = "packaging/icons/diffwright.ico"
+# the stock template plus the right-click entries and the uninstaller icon
+template = "packaging/installer.nsi"
+
+[package.metadata.packager.windows]
+# Signs the program, uninstaller and installer. Does nothing unless DW_SIGN_THUMBPRINT is set;
+# packaging/ must be on PATH (build-installer.ps1 adds it).
+sign-command = "cmd /d /c dw-sign.cmd %1"

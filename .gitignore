@@ -1,0 +1,5 @@
+/target
+/dist
+/shots
+# machine-specific toolchain paths (see BUILDING.md)
+/.cargo/config.toml
