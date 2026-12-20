@@ -1,6 +1,6 @@
 # Building Diffwright
 
-Rust (egui/eframe). Windows 10/11 and Server 2016+, x64.
+Rust (egui/eframe). Windows 10/11 and Server 2016+ (x64) is supported; macOS 11+ and Linux build from the same source but have not been tested yet.
 
 ## 1. Rust
 
@@ -34,11 +34,19 @@ After changing the icon in `src/icon.rs`, run `./packaging/make-icons.ps1` to re
 
 ## 3. Installer
 
-```powershell
-./packaging/build-installer.ps1   # dist\diffwright_<version>_x64-setup.exe
-```
+Installers are made with cargo-packager (settings in `Cargo.toml` under `[package.metadata.packager]`), each on its own kind of system:
 
-Uses cargo-packager (NSIS); the first run installs it. Installs to Program Files, `/S` is silent.
+| System | Command | Output in `dist/` |
+|---|---|---|
+| Windows | `./packaging/build-installer.ps1` | `diffwright_<version>_x64-setup.exe` (installs to Program Files, `/S` is silent) |
+| macOS | `./packaging/build-installer.sh` | `Diffwright.app`, `.dmg` |
+| Linux | `./packaging/build-installer.sh` | `.deb`, `.AppImage` |
+
+Or run the **Installers** workflow from the GitHub Actions tab: it builds all three; tick **publish** to release the version in `Cargo.toml` once they pass. A version that is already released is not built again.
+
+### macOS and Linux
+
+macOS: `xcode-select --install`, then install Rust. Linux (Debian/Ubuntu): `sudo apt-get install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev`. Then `cargo build --release` as above. These two platforms are built by CI but have not been tried by hand yet.
 
 ## 4. Signing (needed for managed devices and for the public)
 

@@ -17,7 +17,7 @@ The installer needs administrator rights once, to install to Program Files; the 
 | What | Where | When |
 |---|---|---|
 | Files and folders the user chooses | where the user points | read to compare; written only by Save, Copy or Delete, which the user starts (Delete asks first) |
-| Settings and recent comparisons | `%APPDATA%\Diffwright\settings.json` | on exit |
+| Settings and recent comparisons | `%APPDATA%\Diffwright\settings.json` (macOS `~/Library/Application Support/Diffwright`, Linux `~/.config/diffwright`) | on exit |
 | Sample data for Help > Try a Sample | `%TEMP%\diffwright-sample` | only when that menu item is used |
 
 ## Registry

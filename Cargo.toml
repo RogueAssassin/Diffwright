@@ -33,7 +33,8 @@ debug = 0
 [profile.dev.package."*"]
 opt-level = 2
 
-# Windows installer (NSIS), made with cargo-packager: see BUILDING.md.
+# Installers for Windows (NSIS), macOS (.app/.dmg) and Linux (.deb/AppImage), made with
+# cargo-packager on each system: see BUILDING.md.
 [package.metadata.packager]
 product-name = "Diffwright"
 identifier = "app.diffwright.compare"
@@ -47,7 +48,7 @@ before-packaging-command = "cargo build --release"
 out-dir = "dist"
 icons = ["packaging/icons/icon-16.png", "packaging/icons/icon-32.png", "packaging/icons/icon-32@2x.png", "packaging/icons/icon-128.png", "packaging/icons/icon-256.png", "packaging/icons/icon-512.png", "packaging/icons/icon-512@2x.png"]
 binaries = [{ path = "diffwright", main = true }]
-formats = ["nsis"]
+formats = ["nsis", "app", "dmg", "deb", "appimage"]
 resources = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
 
 [package.metadata.packager.nsis]

@@ -52,13 +52,18 @@ impl Default for Settings {
     }
 }
 
-/// The folder settings are kept in: %APPDATA%\Diffwright on Windows.
+/// The folder settings are kept in: %APPDATA%\Diffwright on Windows, ~/Library/Application Support/Diffwright
+/// on macOS, ~/.config/diffwright on Linux.
 pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if let Some(h) = std::env::var_os("HOME") {
+        return Some(PathBuf::from(h).join("Library/Application Support/Diffwright"));
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("Diffwright"))
+    Some(base.join(if cfg!(windows) { "Diffwright" } else { "diffwright" }))
 }
 
 fn config_path() -> Option<PathBuf> {
