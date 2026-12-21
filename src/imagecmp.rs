@@ -1,8 +1,8 @@
 //! Picture comparison: side by side, difference map and blended overlay.
 
 use crate::util;
-use crate::{Cmd, Info};
-use eframe::egui::{self, Color32, ColorImage, Key, Panel, TextEdit, TextureHandle, TextureOptions, Vec2};
+use crate::{Cmd, Env, Info};
+use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Key, Panel, Pos2, Rect, Sense, TextEdit, TextureHandle, TextureOptions, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -171,7 +171,7 @@ impl ImageTab {
         if self.status.is_empty() { self.difference() } else { self.status.clone() }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env) {
         let mut reload = false;
         for cmd in std::mem::take(&mut self.pending) {
             match cmd {
@@ -235,57 +235,99 @@ impl ImageTab {
             ui.add_space(2.0);
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            let avail = ui.available_size();
+            #[derive(Clone, Copy, PartialEq)]
+            enum Pane {
+                Left,
+                Right,
+                Diff,
+                Ghost,
+            }
+            let pal = &env.pal;
+            let area = ui.available_rect_before_wrap();
+            let side_by_side = self.mode == Mode::Side;
+            let gutter = if side_by_side { 34.0 } else { 0.0 };
+            let cap_h = 28.0;
+            let pane_w = if side_by_side { ((area.width() - gutter) / 2.0).floor() } else { area.width() };
             let (lw, lh) = self.left.as_ref().map(|i| (i.width(), i.height())).unwrap_or((1, 1));
             let (rw, rh) = self.right.as_ref().map(|i| (i.width(), i.height())).unwrap_or((1, 1));
-            let panes = if self.mode == Mode::Side { 2.0 } else { 1.0 };
-            let target_w = (avail.x - 12.0) / panes;
-            let scale_for = |w: u32, h: u32| -> f32 {
-                if self.fit {
-                    (target_w / w as f32).min((avail.y - 8.0) / h as f32).min(8.0)
+            let name = |p: &str, d: &str| if p.is_empty() { d.to_string() } else { util::file_name(p) };
+            let panes: Vec<Pane> = match self.mode {
+                Mode::Side => vec![Pane::Left, Pane::Right],
+                Mode::Difference => vec![Pane::Diff],
+                Mode::Overlay => vec![Pane::Ghost],
+            };
+            let differs = self.diff_pixels > 0;
+            let band_col = if differs { pal.changed_band } else { pal.muted };
+            for (idx, pane) in panes.iter().enumerate() {
+                let x0 = area.min.x + idx as f32 * (pane_w + gutter);
+                let cap = Rect::from_min_size(Pos2::new(x0, area.min.y), Vec2::new(pane_w, cap_h));
+                let body = Rect::from_min_max(Pos2::new(x0, area.min.y + cap_h), Pos2::new(x0 + pane_w, area.max.y));
+                let (title, accent, src) = match pane {
+                    Pane::Left => (
+                        format!("{}  ·  {}", name(&self.left_path, "Left"), self.left.as_ref().map(|i| format!("{}×{}", i.width(), i.height())).unwrap_or_else(|| "no picture".into())),
+                        pal.left_band,
+                        (lw, lh),
+                    ),
+                    Pane::Right => (
+                        format!("{}  ·  {}", name(&self.right_path, "Right"), self.right.as_ref().map(|i| format!("{}×{}", i.width(), i.height())).unwrap_or_else(|| "no picture".into())),
+                        pal.right_band,
+                        (rw, rh),
+                    ),
+                    Pane::Diff => (format!("Differences  ·  {}", self.difference()), band_col, self.tex_d.as_ref().map(|t| { let s = t.resolution(); (s[0] as u32, s[1] as u32) }).unwrap_or((1, 1))),
+                    Pane::Ghost => (format!("Ghost overlay  ·  blend {:.0} %", self.blend * 100.0), pal.accent, (lw, lh)),
+                };
+                let p = ui.painter();
+                p.rect_filled(cap, 0.0, accent.gamma_multiply(0.22));
+                p.rect_filled(Rect::from_min_size(cap.min, Vec2::new(3.0, cap_h)), 0.0, accent);
+                p.with_clip_rect(cap).text(Pos2::new(cap.min.x + 12.0, cap.center().y), Align2::LEFT_CENTER, title, FontId::proportional(env.font * 0.95), ui.visuals().text_color());
+                util::hatch(p, body, pal.filler_bg, pal.hatch);
+                let scale = if self.fit {
+                    ((body.width() - 16.0) / src.0 as f32).min((body.height() - 16.0) / src.1 as f32).min(8.0)
                 } else {
                     self.zoom
-                }
-            };
-            egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| match self.mode {
-                Mode::Side => {
-                    ui.horizontal_top(|ui| {
-                        if let Some(t) = &self.tex_l {
-                            let s = scale_for(lw, lh);
-                            ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::new(lw as f32 * s, lh as f32 * s)));
-                        }
-                        if let Some(t) = &self.tex_r {
-                            let s = scale_for(rw, rh);
-                            ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::new(rw as f32 * s, rh as f32 * s)));
-                        }
+                };
+                let size = Vec2::new(src.0 as f32 * scale, src.1 as f32 * scale);
+                let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+                let (tex_a, tex_b) = match pane {
+                    Pane::Left => (self.tex_l.clone(), None),
+                    Pane::Right => (self.tex_r.clone(), None),
+                    Pane::Diff => (self.tex_d.clone(), None),
+                    Pane::Ghost => (self.tex_l.clone(), self.tex_r.clone()),
+                };
+                let (blend, right_size) = ((self.blend * 255.0) as u8, Vec2::new(rw as f32 * scale, rh as f32 * scale));
+                let paint = |p: &egui::Painter, r: Rect| {
+                    if let Some(t) = &tex_a {
+                        p.image(t.id(), r, uv, Color32::WHITE);
+                    }
+                    if let Some(t) = &tex_b {
+                        p.image(t.id(), Rect::from_min_size(r.min, right_size), uv, Color32::from_white_alpha(blend));
+                    }
+                };
+                if tex_a.is_none() {
+                    ui.painter().with_clip_rect(body).text(body.center(), Align2::CENTER_CENTER, "No picture loaded", FontId::proportional(env.font), pal.muted);
+                } else if self.fit {
+                    let r = Rect::from_center_size(body.center(), size);
+                    ui.painter().rect_stroke(r.expand(1.0), 0.0, egui::Stroke::new(1.0, pal.gutter), egui::StrokeKind::Outside);
+                    paint(&ui.painter().with_clip_rect(body), r);
+                } else {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                        egui::ScrollArea::both().id_salt(("img_pane", idx)).auto_shrink(false).show(ui, |ui| {
+                            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                            paint(ui.painter(), r);
+                        });
                     });
                 }
-                Mode::Difference => {
-                    if let Some(t) = &self.tex_d {
-                        let sz = t.resolution_vec2();
-                        let s = scale_for(sz.x as u32, sz.y as u32);
-                        ui.add(egui::Image::new(t).fit_to_exact_size(sz * s));
-                    } else {
-                        ui.label("Load two pictures to see the difference map.");
-                    }
+                // the strip between the two pictures says whether they match
+                if side_by_side && idx == 0 {
+                    let g = Rect::from_min_max(Pos2::new(x0 + pane_w, area.min.y), Pos2::new(x0 + pane_w + gutter, area.max.y));
+                    ui.painter().rect_filled(g, 0.0, band_col.gamma_multiply(0.2));
+                    ui.painter().rect_filled(Rect::from_min_size(g.min, Vec2::new(3.0, g.height())), 0.0, band_col);
+                    ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.right() - 3.0, g.top()), Vec2::new(3.0, g.height())), 0.0, band_col);
+                    ui.painter().text(Pos2::new(g.center().x, g.top() + cap_h / 2.0), Align2::CENTER_CENTER, if differs { "≠" } else { "=" }, FontId::proportional(env.font * 1.2), ui.visuals().text_color());
                 }
-                Mode::Overlay => {
-                    let (Some(a), Some(b)) = (&self.tex_l, &self.tex_r) else {
-                        ui.label("Load two pictures to overlay them.");
-                        return;
-                    };
-                    let s = scale_for(lw, lh);
-                    let size = Vec2::new(lw as f32 * s, lh as f32 * s);
-                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                    ui.painter().image(a.id(), rect, uv, Color32::WHITE);
-                    let rs = Vec2::new(rw as f32 * s, rh as f32 * s);
-                    let rrect = egui::Rect::from_min_size(rect.min, rs);
-                    ui.painter().image(b.id(), rrect, uv, Color32::from_white_alpha((self.blend * 255.0) as u8));
-                }
-            });
-        });
-        if reload {
+            }
+            ui.allocate_rect(area, Sense::hover());
+        });        if reload {
             self.reload();
         } else if rebuild {
             self.dirty = true;

@@ -189,7 +189,8 @@ impl HexTab {
             let hex_w = cw * (PER_ROW as f32 * 3.0 + 1.0);
             let asc_w = cw * (PER_ROW as f32 + 2.0);
             let pane_w = hex_w + asc_w;
-            let total = off_w + pane_w * 2.0 + 10.0;
+            let gutter = 22.0;
+            let total = off_w + pane_w * 2.0 + gutter + 10.0;
             let mut area = ScrollArea::both().auto_shrink(false);
             if let Some(r) = self.scroll_to.take() {
                 area = area.vertical_scroll_offset((r as f32 * row_h - row_h * 3.0).max(0.0));
@@ -201,14 +202,22 @@ impl HexTab {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(total, row_h), Sense::hover());
                     let p = ui.painter();
                     let tc = ui.visuals().text_color();
-                    if cur_row == Some(row) {
-                        p.rect_filled(
-                            Rect::from_min_size(rect.min, Vec2::new(3.0, row_h)),
-                            0.0,
-                            env.pal.current_outline,
-                        );
+                    // a row with differences: tinted in both panes, joined by a band in the gutter
+                    if self.diff_rows.binary_search(&row).is_ok() {
+                        for side in 0..2 {
+                            let x0 = rect.min.x + off_w + side as f32 * (pane_w + gutter);
+                            p.rect_filled(Rect::from_min_size(Pos2::new(x0, rect.min.y), Vec2::new(pane_w, row_h)), 0.0, env.pal.changed_bg);
+                        }
+                        let g = Rect::from_min_size(Pos2::new(rect.min.x + off_w + pane_w, rect.min.y), Vec2::new(gutter, row_h));
+                        p.rect_filled(g, 0.0, env.pal.changed_band.gamma_multiply(if cur_row == Some(row) { 0.42 } else { 0.22 }));
+                        p.rect_filled(Rect::from_min_size(g.min, Vec2::new(3.0, row_h)), 0.0, env.pal.changed_band);
+                        p.rect_filled(Rect::from_min_size(Pos2::new(g.right() - 3.0, g.top()), Vec2::new(3.0, row_h)), 0.0, env.pal.changed_band);
                     }
-                    p.text(
+                    if cur_row == Some(row) {
+                        let s = egui::Stroke::new(1.5, env.pal.current_outline);
+                        p.line_segment([rect.left_top(), rect.right_top()], s);
+                        p.line_segment([rect.left_bottom(), rect.right_bottom()], s);
+                    }                    p.text(
                         Pos2::new(rect.min.x + 6.0, rect.center().y),
                         Align2::LEFT_CENTER,
                         format!("{:08X}", row * PER_ROW),
@@ -217,7 +226,7 @@ impl HexTab {
                     );
                     for (side, data) in [(0usize, &self.lb), (1, &self.rb)] {
                         let other = if side == 0 { &self.rb } else { &self.lb };
-                        let x0 = rect.min.x + off_w + pane_w * side as f32 + side as f32 * 10.0;
+                        let x0 = rect.min.x + off_w + side as f32 * (pane_w + gutter);
                         for k in 0..PER_ROW {
                             let i = row * PER_ROW + k;
                             let mine = data.get(i);
@@ -238,6 +247,11 @@ impl HexTab {
                                     0.0,
                                     env.pal.changed_strong,
                                 );
+                            }
+                            if mine.is_none() {
+                                // the other file is longer here: stripes where this one has no byte
+                                util::hatch(p, Rect::from_min_size(Pos2::new(hx - cw * 0.25, rect.min.y), Vec2::new(cw * 2.5, row_h)), env.pal.filler_bg, env.pal.hatch);
+                                util::hatch(p, Rect::from_min_size(Pos2::new(ax, rect.min.y), Vec2::new(cw, row_h)), env.pal.filler_bg, env.pal.hatch);
                             }
                             if let Some(&b) = mine {
                                 p.text(Pos2::new(hx, rect.center().y), Align2::LEFT_CENTER, format!("{b:02X}"), font.clone(), tc);

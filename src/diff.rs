@@ -204,7 +204,7 @@ pub enum MergeChunk {
     /// Unchanged on both sides.
     Common(Vec<String>),
     /// Changed on one side only, or changed identically on both.
-    Resolved(Vec<String>, Side),
+    Resolved { lines: Vec<String>, base: Vec<String>, side: Side },
     Conflict { base: Vec<String>, left: Vec<String>, right: Vec<String> },
 }
 
@@ -303,14 +303,14 @@ pub fn merge3(base: &[&str], left: &[&str], right: &[&str]) -> Vec<MergeChunk> {
         let lch: Vec<&Change> = cl[i0..i].iter().collect();
         let rch: Vec<&Change> = cr[j0..j].iter().collect();
         if rch.is_empty() {
-            out.push(MergeChunk::Resolved(apply(&b, s, e, &lch), Side::Left));
+            out.push(MergeChunk::Resolved { lines: apply(&b, s, e, &lch), base: b[s..e].to_vec(), side: Side::Left });
         } else if lch.is_empty() {
-            out.push(MergeChunk::Resolved(apply(&b, s, e, &rch), Side::Right));
+            out.push(MergeChunk::Resolved { lines: apply(&b, s, e, &rch), base: b[s..e].to_vec(), side: Side::Right });
         } else {
             let lt = apply(&b, s, e, &lch);
             let rt = apply(&b, s, e, &rch);
             if lt == rt {
-                out.push(MergeChunk::Resolved(lt, Side::Both));
+                out.push(MergeChunk::Resolved { lines: lt, base: b[s..e].to_vec(), side: Side::Both });
             } else {
                 out.push(MergeChunk::Conflict { base: b[s..e].to_vec(), left: lt, right: rt });
             }

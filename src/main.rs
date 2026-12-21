@@ -415,7 +415,7 @@ impl App {
                 Body::Text(t) => t.ui(ui, &env),
                 Body::Folder(t) => t.ui(ui, &env, actions),
                 Body::Hex(t) => t.ui(ui, &env),
-                Body::Image(t) => t.ui(ui),
+                Body::Image(t) => t.ui(ui, &env),
                 Body::Merge(t) => t.ui(ui, &env),
             }
             self.tabs[idx].body = body;

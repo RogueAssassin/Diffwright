@@ -3,7 +3,7 @@
 use crate::diff::{self, MergeChunk, Side};
 use crate::util;
 use crate::{Cmd, Env, Info};
-use eframe::egui::{self, Color32, FontId, Key, Panel, RichText, ScrollArea, TextEdit};
+use eframe::egui::{self, Align2, Color32, FontId, Key, Panel, Pos2, Rect, RichText, ScrollArea, Sense, TextEdit, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
@@ -25,6 +25,21 @@ pub struct MergeTab {
     status: String,
     /// An input was not UTF-8, so the result must not be written.
     lossy: bool,
+    /// How far the three panes are scrolled to the right, in points.
+    hscroll: f32,
+}
+
+/// The lines shown in the left, original and right panes for one chunk.
+fn pane_lines(c: &MergeChunk) -> [&[String]; 3] {
+    match c {
+        MergeChunk::Common(l) => [l.as_slice(), l.as_slice(), l.as_slice()],
+        MergeChunk::Resolved { lines, base, side } => {
+            let l = if matches!(side, Side::Left | Side::Both) { lines.as_slice() } else { base.as_slice() };
+            let r = if matches!(side, Side::Right | Side::Both) { lines.as_slice() } else { base.as_slice() };
+            [l, base.as_slice(), r]
+        }
+        MergeChunk::Conflict { base, left, right } => [left.as_slice(), base.as_slice(), right.as_slice()],
+    }
 }
 
 impl MergeTab {
@@ -40,6 +55,7 @@ impl MergeTab {
             chunks: vec![],
             status: String::new(),
             lossy: false,
+            hscroll: 0.0,
         };
         t.reload();
         t
@@ -101,7 +117,7 @@ impl MergeTab {
         let mut out: Vec<String> = Vec::new();
         for (c, choice) in &self.chunks {
             match c {
-                MergeChunk::Common(l) | MergeChunk::Resolved(l, _) => out.extend(l.iter().cloned()),
+                MergeChunk::Common(l) | MergeChunk::Resolved { lines: l, .. } => out.extend(l.iter().cloned()),
                 MergeChunk::Conflict { base, left, right } => match choice {
                     Some(Choice::Left) => out.extend(left.iter().cloned()),
                     Some(Choice::Right) => out.extend(right.iter().cloned()),
@@ -220,90 +236,165 @@ impl MergeTab {
             });
         });
         let out_text = self.output();
-        Panel::right(ui.scope_id().with("mrg_out")).default_size(380.0).show(ui, |ui| {
+        Panel::bottom(ui.scope_id().with("mrg_out")).resizable(true).default_size(190.0).show(ui, |ui| {
             ui.label(RichText::new("Merged result").strong());
             let mut view = out_text.clone();
             ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 ui.add(TextEdit::multiline(&mut view).code_editor().desired_width(f32::INFINITY).interactive(true));
             });
         });
+        let mut set_choice: Option<(usize, Choice)> = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            let mono = FontId::monospace(env.font);
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for (n, (chunk, choice)) in self.chunks.iter_mut().enumerate() {
-                    match chunk {
-                        MergeChunk::Common(lines) => {
-                            if lines.len() > 6 {
-                                egui::CollapsingHeader::new(format!("⋯ {} unchanged lines", lines.len()))
-                                    .id_salt(("common", n))
-                                    .show(ui, |ui| {
-                                        for l in lines.iter() {
-                                            ui.label(RichText::new(l).font(mono.clone()));
-                                        }
-                                    });
-                            } else {
-                                for l in lines.iter() {
-                                    ui.label(RichText::new(l).font(mono.clone()));
-                                }
-                            }
-                        }
-                        MergeChunk::Resolved(lines, side) => {
-                            let (bg, tag) = match side {
-                                Side::Left => (env.pal.left_only_bg, "changed on left"),
-                                Side::Right => (env.pal.right_only_bg, "changed on right"),
-                                Side::Both => (env.pal.filler_bg, "same change on both"),
-                            };
-                            egui::Frame::new().fill(bg).inner_margin(4.0).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(RichText::new(tag).small().color(env.pal.muted));
-                                if lines.is_empty() {
-                                    ui.label(RichText::new("(lines removed)").italics().color(env.pal.muted));
-                                }
-                                for l in lines.iter() {
-                                    ui.label(RichText::new(l).font(mono.clone()));
+            let font = FontId::monospace(env.font);
+            let cw = ui.painter().layout_no_wrap("M".into(), font.clone(), Color32::WHITE).size().x;
+            let row_h = (env.font * 1.45).ceil();
+            let pal = &env.pal;
+            let gutter_w = 16.0;
+            let total_w = ui.available_width();
+            let pane_w = ((total_w - 2.0 * gutter_w) / 3.0).floor().max(100.0);
+            let num_w = if env.line_numbers { cw * 4.0 + 14.0 } else { 8.0 };
+
+            // one display row per line, plus a header row above each conflict
+            let mut rows: Vec<(usize, Option<usize>)> = Vec::new();
+            let mut starts: Vec<[usize; 3]> = Vec::with_capacity(self.chunks.len());
+            let mut acc = [0usize; 3];
+            let mut longest = 0usize;
+            for (n, (c, _)) in self.chunks.iter().enumerate() {
+                starts.push(acc);
+                let cols = pane_lines(c);
+                for k in 0..3 {
+                    acc[k] += cols[k].len();
+                    longest = longest.max(cols[k].iter().map(|s| s.len()).max().unwrap_or(0));
+                }
+                if matches!(c, MergeChunk::Conflict { .. }) {
+                    rows.push((n, None));
+                }
+                for i in 0..cols.iter().map(|s| s.len()).max().unwrap_or(0) {
+                    rows.push((n, Some(i)));
+                }
+            }
+            let max_scroll = (longest as f32 * cw + 24.0 - (pane_w - num_w)).max(0.0);
+            self.hscroll = self.hscroll.clamp(0.0, max_scroll);
+            if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+                let (d, shift) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.shift));
+                let dx = if d.x != 0.0 { d.x } else if shift { d.y } else { 0.0 };
+                self.hscroll = (self.hscroll - dx).clamp(0.0, max_scroll);
+            }
+            let hscroll = self.hscroll;
+
+            let (hrect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
+            for (k, label) in ["Left (mine)", "Original", "Right (theirs)"].into_iter().enumerate() {
+                ui.painter().text(
+                    Pos2::new(hrect.min.x + k as f32 * (pane_w + gutter_w) + 8.0, hrect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(env.font * 0.9),
+                    pal.muted,
+                );
+            }
+            ui.separator();
+
+            let mut area = ScrollArea::vertical().auto_shrink(false);
+            if max_scroll > 0.0 {
+                area = area.max_height((ui.available_height() - 24.0).max(60.0));
+            }
+            let chunks = &self.chunks;
+            area.show_rows(ui, row_h, rows.len(), |ui, range| {
+                for vi in range {
+                    let (n, line) = rows[vi];
+                    let (chunk, choice) = &chunks[n];
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
+                    let band = match chunk {
+                        MergeChunk::Common(_) => None,
+                        MergeChunk::Resolved { side: Side::Left, .. } => Some(pal.left_band),
+                        MergeChunk::Resolved { side: Side::Right, .. } => Some(pal.right_band),
+                        MergeChunk::Resolved { side: Side::Both, .. } => Some(pal.muted),
+                        MergeChunk::Conflict { .. } => Some(if choice.is_some() { pal.accent } else { pal.changed_band }),
+                    };
+                    let Some(i) = line else {
+                        // header of a conflict: the choices
+                        let p = ui.painter();
+                        p.rect_filled(rect, 0.0, pal.changed_band.gamma_multiply(0.28));
+                        p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, row_h)), 0.0, pal.changed_band);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(10.0, 0.0))), |ui| {
+                            ui.spacing_mut().interact_size.y = row_h;
+                            ui.horizontal_centered(|ui| {
+                                ui.label(RichText::new(format!("Conflict {}", n + 1)).strong().size(env.font * 0.9));
+                                for (c, label) in [(Choice::Left, "Use left"), (Choice::Right, "Use right"), (Choice::Both, "Both"), (Choice::Base, "Original")] {
+                                    if ui.selectable_label(*choice == Some(c), RichText::new(label).size(env.font * 0.85)).clicked() {
+                                        set_choice = Some((n, c));
+                                    }
                                 }
                             });
+                        });
+                        continue;
+                    };
+                    let cols = pane_lines(chunk);
+                    let chosen: &[usize] = match choice {
+                        Some(Choice::Left) => &[0],
+                        Some(Choice::Right) => &[2],
+                        Some(Choice::Both) => &[0, 2],
+                        Some(Choice::Base) => &[1],
+                        None => &[],
+                    };
+                    let p = ui.painter();
+                    let tc = ui.visuals().text_color();
+                    for k in 0..3 {
+                        let cr = Rect::from_min_size(Pos2::new(rect.min.x + k as f32 * (pane_w + gutter_w), rect.min.y), Vec2::new(pane_w, row_h));
+                        let present = i < cols[k].len();
+                        let tint = match chunk {
+                            MergeChunk::Common(_) => None,
+                            MergeChunk::Resolved { side, .. } => match (side, k) {
+                                (Side::Left, 0) => Some(pal.left_only_bg),
+                                (Side::Right, 2) => Some(pal.right_only_bg),
+                                (Side::Both, 0) | (Side::Both, 2) => Some(pal.filler_bg),
+                                _ => None,
+                            },
+                            MergeChunk::Conflict { .. } => Some(if chosen.contains(&k) { pal.accent.gamma_multiply(0.22) } else { pal.changed_bg }),
+                        };
+                        if !present && !matches!(chunk, MergeChunk::Common(_)) {
+                            util::hatch(p, cr, pal.filler_bg, pal.hatch);
+                        } else if let Some(c) = tint {
+                            p.rect_filled(cr, 0.0, c);
                         }
-                        MergeChunk::Conflict { base, left, right } => {
-                            egui::Frame::new()
-                                .fill(env.pal.changed_bg)
-                                .stroke(egui::Stroke::new(1.0, env.pal.changed_strong))
-                                .inner_margin(6.0)
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(format!("Conflict {}", n + 1)).strong());
-                                        for (c, label) in [
-                                            (Choice::Left, "Use left"),
-                                            (Choice::Right, "Use right"),
-                                            (Choice::Both, "Both"),
-                                            (Choice::Base, "Original"),
-                                        ] {
-                                            if ui.selectable_label(*choice == Some(c), label).clicked() {
-                                                *choice = Some(c);
-                                            }
-                                        }
-                                    });
-                                    ui.columns(3, |cols| {
-                                        for (i, (title, lines)) in
-                                            [("Left", &*left), ("Original", &*base), ("Right", &*right)].into_iter().enumerate()
-                                        {
-                                            cols[i].label(RichText::new(title).small().color(env.pal.muted));
-                                            if lines.is_empty() {
-                                                cols[i].label(RichText::new("(nothing)").italics().color(env.pal.muted));
-                                            }
-                                            for l in lines {
-                                                cols[i].label(RichText::new(l).font(mono.clone()).color(Color32::PLACEHOLDER));
-                                            }
-                                        }
-                                    });
-                                });
+                        if let (Some(b), true) = (band, present) {
+                            let marked = match chunk {
+                                MergeChunk::Conflict { .. } => true,
+                                MergeChunk::Resolved { side, .. } => matches!((side, k), (Side::Left, 0) | (Side::Right, 2) | (Side::Both, 0) | (Side::Both, 2)),
+                                MergeChunk::Common(_) => false,
+                            };
+                            if marked {
+                                let m = if matches!(chunk, MergeChunk::Conflict { .. }) && !chosen.contains(&k) { pal.changed_band } else { b };
+                                p.rect_filled(Rect::from_min_size(cr.min, Vec2::new(3.0, row_h)), 0.0, m);
+                            }
+                        }
+                        let Some(s) = cols[k].get(i) else { continue };
+                        if env.line_numbers {
+                            p.text(Pos2::new(cr.min.x + num_w - 8.0, cr.center().y), Align2::RIGHT_CENTER, (starts[n][k] + i + 1).to_string(), FontId::monospace(env.font * 0.85), pal.gutter);
+                        }
+                        let clip = Rect::from_min_max(Pos2::new(cr.min.x + num_w, cr.min.y), cr.max);
+                        let g = p.layout_no_wrap(s.replace('\t', "    "), font.clone(), tc);
+                        p.with_clip_rect(clip).galley(Pos2::new(clip.min.x - hscroll, cr.min.y + (row_h - env.font * 1.2) / 2.0), g, tc);
+                    }
+                    // the bands between the panes join each change to its neighbours
+                    if let Some(b) = band {
+                        for k in 0..2 {
+                            let g = Rect::from_min_size(Pos2::new(rect.min.x + pane_w + k as f32 * (pane_w + gutter_w), rect.min.y), Vec2::new(gutter_w, row_h));
+                            p.rect_filled(g, 0.0, b.gamma_multiply(0.22));
+                            p.rect_filled(Rect::from_min_size(g.min, Vec2::new(2.0, row_h)), 0.0, b);
+                            p.rect_filled(Rect::from_min_size(Pos2::new(g.right() - 2.0, g.top()), Vec2::new(2.0, row_h)), 0.0, b);
                         }
                     }
                 }
             });
+            if max_scroll > 0.0 {
+                ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
+                ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
+            }
         });
-        if let Some(c) = take_all {
+        if let Some((n, c)) = set_choice {
+            self.chunks[n].1 = Some(c);
+        }        if let Some(c) = take_all {
             for (ch, sel) in self.chunks.iter_mut() {
                 if matches!(ch, MergeChunk::Conflict { .. }) {
                     *sel = Some(c);

@@ -6,6 +6,10 @@
   with a coloured band and arrows that copy it either way; lines missing on one side are hatched, and
   changed characters are highlighted inside changed lines. Shift + wheel (or a swipe) scrolls both sides.
 * Folder compare now shows two mirrored panes (name, size, modified) with the verdict in the middle.
+* Hex compare tints differing rows across both panes with a joining band and stripes where one file is shorter.
+  Picture compare puts each picture in its own captioned pane with a match marker between them.
+  Three-way merge shows left, original and right as aligned panes with bands between them, the merged
+  result below, and the conflict choices on a header row above each conflict.
 
 ## 1.0.0
 
