@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Text compare: Home and Sessions buttons (save the comparison under a name, reopen saved or recent ones); a wider
+  overview map with left and right lanes, a box showing what is on screen, and click or drag to scroll; the status
+  bar is split into cells (difference count, section, line state, edit mode, load time); toolbar buttons are named
+  Next Section and Prev Section and wrap onto a second row in a narrow window.
+
 ## 1.4.0
 
 * Find (Ctrl+F, F3, Shift+F3) searches both files and marks every match; Go to Line (Ctrl+G) jumps to a line number in

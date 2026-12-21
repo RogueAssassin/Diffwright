@@ -43,7 +43,8 @@ pub fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, color: Color32) -> egu
 
 /// A toolbar button: a symbol above a short label. `active` marks a mode that is switched on.
 pub fn tool_button(ui: &mut egui::Ui, icon: &str, label: &str, active: bool, enabled: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(54.0, 46.0), Sense::click());
+    let label_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(11.0), Color32::WHITE).size().x;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new((label_w + 12.0).max(54.0), 46.0), Sense::click());
     let v = ui.visuals();
     let fill = if active {
         v.selection.bg_fill.gamma_multiply(0.7)

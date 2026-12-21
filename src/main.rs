@@ -66,6 +66,9 @@ pub enum Action {
     OpenRecent(Recent),
     New(Kind),
     Demo(Kind),
+    Home,
+    SaveSession(String, Recent),
+    DeleteSession(usize),
 }
 
 /// Things the menus and keys ask the comparison in front to do.
@@ -100,6 +103,9 @@ pub struct Env {
     pub dark: bool,
     /// Files used in recent text comparisons, for the drop-down beside each path.
     pub recent: Vec<String>,
+    /// Saved sessions and the last few comparisons of any kind, for the Sessions menu.
+    pub sessions: Vec<(String, Recent)>,
+    pub recent_runs: Vec<Recent>,
 }
 
 pub(crate) enum Body {
@@ -135,6 +141,14 @@ impl Body {
             Body::Hex(t) => t.info(),
             Body::Image(t) => t.info(),
             Body::Merge(t) => t.info(),
+        }
+    }
+
+    /// The status bar's cells, left to right.
+    pub(crate) fn status_cells(&self) -> Vec<String> {
+        match self {
+            Body::Text(t) => t.status_cells(),
+            _ => vec![self.status()],
         }
     }
 
@@ -421,6 +435,17 @@ impl App {
             Action::New(Kind::Merge) => self.push(Body::Merge(Box::new(mergecmp::MergeTab::new("", "", "")))),
             Action::New(k) => self.open(k, "", "", false),
             Action::Demo(k) => self.demo(k),
+            Action::Home => self.active = 0,
+            Action::SaveSession(name, recent) => {
+                self.settings.sessions.retain(|s| s.name != name);
+                self.settings.sessions.insert(0, settings::Session { name: name.clone(), recent });
+                self.message = format!("Saved session \"{name}\"");
+            }
+            Action::DeleteSession(i) => {
+                if i < self.settings.sessions.len() {
+                    self.settings.sessions.remove(i);
+                }
+            }
         }
     }
 
@@ -445,7 +470,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent };
+        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect() };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {
@@ -453,7 +478,7 @@ impl App {
             let mut body = std::mem::replace(&mut self.tabs[idx].body, Body::Home);
             match &mut body {
                 Body::Home => self.home(ui, actions),
-                Body::Text(t) => t.ui(ui, &env),
+                Body::Text(t) => t.ui(ui, &env, actions),
                 Body::Folder(t) => t.ui(ui, &env, actions),
                 Body::Hex(t) => t.ui(ui, &env),
                 Body::Image(t) => t.ui(ui, &env),

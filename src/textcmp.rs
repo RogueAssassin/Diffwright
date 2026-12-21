@@ -4,7 +4,7 @@ use crate::chrome;
 use crate::diff::{self, DiffOptions, Row, RowKind};
 use crate::syntax::{self, Lang};
 use crate::util;
-use crate::{Cmd, Env, Info};
+use crate::{Action, Cmd, Env, Info};
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Panel, Pos2, Rect, ScrollArea, Sense, Stroke,
     StrokeKind, TextEdit, Vec2, RichText, text::LayoutJob,
@@ -52,6 +52,9 @@ pub struct TextTab {
     eol: [&'static str; 2],
     lang: [Lang; 2],
     syntax_on: bool,
+    /// First visible row and how many rows fit, as last drawn, for the overview map.
+    vp: (usize, usize),
+    session_name: String,
     show_ws: bool,
     /// For each side and line: does it start inside a block comment?
     block: [Vec<bool>; 2],
@@ -113,6 +116,8 @@ impl TextTab {
             eol: [""; 2],
             lang: [Lang::Plain; 2],
             syntax_on: true,
+            vp: (0, 0),
+            session_name: String::new(),
             show_ws: false,
             block: Default::default(),
             undo: Vec::new(),
@@ -228,6 +233,26 @@ impl TextTab {
             ("Matching", format!("{} same, {} unimportant", st.same, st.unimportant)),
             ("Differing", format!("{} changed, {} left only, {} right only", st.changed, st.left_only, st.right_only)),
         ]
+    }
+
+    /// The cells along the bottom of the window: how many differences, the state of the line, edit mode, load time.
+    pub fn status_cells(&self) -> Vec<String> {
+        let n = self.hunks.len();
+        let mut cells = vec![if n == 0 { "No differences".to_string() } else { format!("{n} difference section(s)") }];
+        if n > 0 {
+            cells.push(format!("Section {} of {n}", self.cur + 1));
+        }
+        if let Some(row) = self.rows.get(self.sel_row) {
+            cells.push(row_state(row.kind).to_string());
+        }
+        cells.push(if self.editing.is_some() { "Insert" } else { "Browse" }.to_string());
+        if self.files.iter().any(|f| !f.is_empty()) {
+            cells.push(format!("Load time: {:.2} seconds", self.load_secs));
+        }
+        if !self.status.is_empty() {
+            cells.push(self.status.clone());
+        }
+        cells
     }
 
     pub fn status_line(&self) -> String {
@@ -578,7 +603,7 @@ impl TextTab {
         keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect()
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
         let mut changed_opts = false;
         let mut reload = false;
         let mut copy: Option<bool> = None;
@@ -628,8 +653,58 @@ impl TextTab {
         }
         Panel::top(ui.scope_id().with("txt_top")).show(ui, |ui| {
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                if chrome::tool_button(ui, "⌂", "Home", false, true).on_hover_text("Back to the Home page").clicked() {
+                    actions.push(Action::Home);
+                }
+                let sessions_btn = chrome::tool_button(ui, "▤", "Sessions", false, true).on_hover_text("Save this comparison, or open a saved or recent one");
+                egui::Popup::menu(&sessions_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    ui.set_min_width(280.0);
+                    let name = |p: &str| if p.is_empty() { "(empty)".to_string() } else { util::file_name(p).to_string() };
+                    ui.label(RichText::new("Save this comparison").strong());
+                    if self.session_name.is_empty() {
+                        self.session_name = format!("{} ↔ {}", name(&self.left_path), name(&self.right_path));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut self.session_name).desired_width(190.0));
+                        let can = !self.left_path.is_empty() || !self.right_path.is_empty();
+                        if ui.add_enabled(can, egui::Button::new("Save")).on_disabled_hover_text("Load a file on at least one side first").clicked() && !self.session_name.trim().is_empty() {
+                            let recent = crate::settings::Recent { kind: "text".into(), left: self.left_path.clone(), right: self.right_path.clone(), base: String::new() };
+                            actions.push(Action::SaveSession(self.session_name.trim().to_string(), recent));
+                            ui.close();
+                        }
+                    });
+                    ui.separator();
+                    ui.label(RichText::new("Saved sessions").strong());
+                    if env.sessions.is_empty() {
+                        ui.label(RichText::new("None yet").color(env.pal.muted));
+                    }
+                    for (i, (n, r)) in env.sessions.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui.button(n).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
+                                actions.push(Action::OpenRecent(r.clone()));
+                                ui.close();
+                            }
+                            if ui.small_button("✕").on_hover_text("Forget this session").clicked() {
+                                actions.push(Action::DeleteSession(i));
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Recent").strong());
+                    if env.recent_runs.is_empty() {
+                        ui.label(RichText::new("Nothing opened yet").color(env.pal.muted));
+                    }
+                    for r in &env.recent_runs {
+                        let text = format!("{}  ·  {} ↔ {}", r.kind, name(&r.left), name(&r.right));
+                        if ui.button(text).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
+                            actions.push(Action::OpenRecent(r.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
                 let all = !self.diffs_only && !self.same_only;
                 if chrome::tool_button(ui, "≡", "All", all, true).on_hover_text("Show every line").clicked() {
                     self.diffs_only = false;
@@ -684,10 +759,10 @@ impl TextTab {
                     copy = Some(false);
                 }
                 ui.separator();
-                if chrome::tool_button(ui, "▼", "Next Diff", false, true).on_hover_text("Next difference (F8 / Alt+Down)").clicked() {
+                if chrome::tool_button(ui, "▼", "Next Section", false, true).on_hover_text("Next difference (F8 / Alt+Down)").clicked() {
                     go = Some(1);
                 }
-                if chrome::tool_button(ui, "▲", "Prev Diff", false, true).on_hover_text("Previous difference (F7 / Alt+Up)").clicked() {
+                if chrome::tool_button(ui, "▲", "Prev Section", false, true).on_hover_text("Previous difference (F7 / Alt+Up)").clicked() {
                     go = Some(-1);
                 }
                 ui.separator();
@@ -886,37 +961,7 @@ impl TextTab {
                 self.recompute();
             }
         } else {
-            let n = self.hunks.len();
-            Panel::left(ui.scope_id().with("txt_map")).exact_size(18.0).resizable(false).show(ui, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
-                let p = ui.painter();
-                p.rect_filled(rect, 0.0, env.pal.filler_bg);
-                let total = self.rows.len().max(1) as f32;
-                for (i, h) in self.hunks.iter().enumerate() {
-                    let y0 = rect.top() + rect.height() * h.start as f32 / total;
-                    let y1 = (rect.top() + rect.height() * h.end as f32 / total).max(y0 + 3.0);
-                    let col = match self.rows[h.start].kind {
-                        RowKind::Unimportant => env.pal.accent,
-                        _ => env.pal.changed_band,
-                    };
-                    let r = Rect::from_min_max(Pos2::new(rect.left() + 2.0, y0), Pos2::new(rect.right() - 2.0, y1));
-                    p.rect_filled(r, 1.0, col);
-                    if i == self.cur {
-                        p.rect_stroke(r.expand(1.0), 1.0, Stroke::new(1.5, env.pal.current_outline), StrokeKind::Outside);
-                    }
-                }
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if resp.clicked() && n > 0 {
-                        let row = ((pos.y - rect.top()) / rect.height() * total) as usize;
-                        let idx = self
-                            .hunks
-                            .iter()
-                            .position(|h| h.end > row)
-                            .unwrap_or(n - 1);
-                        self.goto_hunk(idx);
-                    }
-                }
-            });
+            Panel::left(ui.scope_id().with("txt_map")).exact_size(30.0).resizable(false).show(ui, |ui| self.overview_map(ui, env));
             Panel::bottom(ui.scope_id().with("txt_line")).show(ui, |ui| {
                 ui.add_space(2.0);
                 self.line_detail(ui, env);
@@ -972,6 +1017,58 @@ impl TextTab {
         }
     }
 
+    /// The strip at the far left: the whole file squeezed to the window height, left lines on the left half and
+    /// right lines on the right half, red for differences and blue for minor ones. The box is what is on screen.
+    fn overview_map(&mut self, ui: &mut egui::Ui, env: &Env) {
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let view = self.view_indices();
+        let total = view.len().max(1) as f32;
+        let pal = &env.pal;
+        let red = Color32::from_rgb(206, 62, 62);
+        let p = ui.painter();
+        p.rect_filled(rect, 0.0, pal.filler_bg);
+        let mid = rect.center().x;
+        let lanes = [(rect.left() + 3.0, mid - 1.0), (mid + 1.0, rect.right() - 3.0)];
+        let y_of = |pos: usize| rect.top() + rect.height() * pos as f32 / total;
+        for h in &self.hunks {
+            let a = view.partition_point(|&v| v < h.start);
+            let b = view.partition_point(|&v| v < h.end);
+            if b <= a {
+                continue;
+            }
+            let rows = &self.rows[h.start..h.end];
+            let has = [rows.iter().any(|r| r.left.is_some()), rows.iter().any(|r| r.right.is_some())];
+            let col = if rows[0].kind == RowKind::Unimportant { pal.accent } else { red };
+            let (y0, y1) = (y_of(a), y_of(b).max(y_of(a) + 2.0));
+            for (lane, (x0, x1)) in lanes.iter().enumerate() {
+                if has[lane] {
+                    p.rect_filled(Rect::from_min_max(Pos2::new(*x0, y0), Pos2::new(*x1, y1)), 0.0, col);
+                }
+            }
+        }
+        if let Some(h) = self.hunks.get(self.cur) {
+            let a = view.partition_point(|&v| v < h.start);
+            let b = view.partition_point(|&v| v < h.end);
+            let r = Rect::from_min_max(Pos2::new(rect.left() + 1.0, y_of(a) - 1.0), Pos2::new(rect.right() - 1.0, y_of(b).max(y_of(a) + 2.0) + 1.0));
+            p.rect_stroke(r, 0.0, Stroke::new(1.5, pal.current_outline), StrokeKind::Outside);
+        }
+        let (first, count) = self.vp;
+        if count > 0 {
+            let y0 = y_of(first.min(view.len()));
+            let y1 = y_of((first + count).min(view.len())).max(y0 + 6.0);
+            let r = Rect::from_min_max(Pos2::new(rect.left(), y0), Pos2::new(rect.right(), y1.min(rect.bottom())));
+            p.rect_filled(r, 0.0, Color32::from_white_alpha(if env.dark { 26 } else { 60 }));
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, pal.muted), StrokeKind::Inside);
+        }
+        if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {
+            if !view.is_empty() {
+                let at = (((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0) * total) as usize;
+                let top = at.saturating_sub(self.vp.1 / 2);
+                self.scroll_to = Some(view[(top + 3).min(view.len() - 1)]);
+            }
+        }
+    }
+
     /// Both files side by side on aligned rows. Each pane has a narrow margin where a difference starts,
     /// with an arrow that copies it to the other side; changed lines are tinted across the whole row.
     fn diff_view(&mut self, ui: &mut egui::Ui, env: &Env) {
@@ -1018,7 +1115,7 @@ impl TextTab {
         let dark = env.dark;
         let ws = self.show_ws;
         let hscroll = self.hscroll;
-        area.show_rows(ui, row_h, view.len(), |ui, range| {
+        let scrolled = area.show_rows(ui, row_h, view.len(), |ui, range| {
             for vi in range {
                 let ri = view[vi];
                 let row = self.rows[ri];
@@ -1175,6 +1272,11 @@ impl TextTab {
                     }
                 });            }
         });
+        let seen = ((scrolled.state.clamped_offset().y / row_h) as usize, (scrolled.inner_rect.height() / row_h) as usize);
+        if seen != self.vp {
+            self.vp = seen;
+            ui.ctx().request_repaint();
+        }
         if max_scroll > 0.0 {
             ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
             ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
@@ -1470,5 +1572,23 @@ mod edit_tests {
         t.lossy[0] = true;
         t.edit_line(false, 0, "z".into());
         assert_eq!(t.left, "a\r\nb\r\nc\r\n");
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn status_bar_cells() {
+        let mut t = TextTab::from_text("a\nb\n", "a\nB\n", DiffOptions::default());
+        let c = t.status_cells();
+        assert_eq!(c[0], "1 difference section(s)");
+        assert_eq!(c[1], "Section 1 of 1");
+        assert!(c.contains(&"Browse".to_string()));
+        t.editing = Some(LineEdit { line: 0, right: false, buf: String::new(), focus: false });
+        assert!(t.status_cells().contains(&"Insert".to_string()));
+        let same = TextTab::from_text("a\n", "a\n", DiffOptions::default());
+        assert_eq!(same.status_cells()[0], "No differences");
     }
 }

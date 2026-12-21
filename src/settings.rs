@@ -3,6 +3,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// A comparison the user saved under a name, to open again from the Sessions menu.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Session {
+    pub name: String,
+    pub recent: Recent,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Recent {
     pub kind: String,
@@ -27,6 +34,7 @@ pub struct Settings {
     pub context_lines: usize,
     pub folder: crate::foldercmp::FolderOpts,
     pub recent: Vec<Recent>,
+    pub sessions: Vec<Session>,
     pub show_sidebar: bool,
     pub show_info: bool,
     /// Ask GitHub for a newer release when the program starts. Off by default: it is the only network use.
@@ -48,6 +56,7 @@ impl Default for Settings {
             context_lines: 2,
             folder: Default::default(),
             recent: Vec::new(),
+            sessions: Vec::new(),
             show_sidebar: true,
             show_info: true,
             check_updates: false,

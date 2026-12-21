@@ -449,14 +449,23 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
-        let mut left = self.tabs[self.active].body.status();
+        let mut cells = self.tabs[self.active].body.status_cells();
         if !self.message.is_empty() {
-            left = self.message.clone();
+            cells = vec![self.message.clone()];
         }
         let kind = self.kind();
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            ui.label(RichText::new(left).size(12.0).color(t.chrome_text));
+            for (i, c) in cells.iter().enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                if i == 0 && c.contains("difference section") {
+                    ui.label(RichText::new("≠").size(13.0).strong().color(Color32::from_rgb(224, 72, 72)));
+                }
+                let w = if i == 0 { 190.0 } else { 0.0 };
+                ui.add_sized([w, 16.0], egui::Label::new(RichText::new(c).size(12.0).color(t.chrome_text)).selectable(false));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let name = KINDS.iter().find(|k| Some(k.0) == kind).map(|k| k.1).unwrap_or("Home");
                 chrome::pill(ui, name, t.popup_selected, t.foreground);
