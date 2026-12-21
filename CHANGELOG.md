@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 * Text compare shows both files side by side on aligned rows. A centre gutter joins each difference
   with a coloured band and arrows that copy it either way; lines missing on one side are hatched, and
