@@ -16,7 +16,7 @@ pub const KINDS: [(Kind, &str, &str); 5] = [
 ];
 
 /// Every command with a key: the keys, the command and how the menu shows them.
-const SHORTCUTS: [(Modifiers, Key, &str, &str); 19] = [
+const SHORTCUTS: [(Modifiers, Key, &str, &str); 26] = [
     (Modifiers::COMMAND, Key::N, "new_text", "Ctrl+N"),
     // the Shift forms come first, as egui lets an extra Shift match the plain form
     (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O, "open_folders", "Ctrl+Shift+O"),
@@ -31,6 +31,13 @@ const SHORTCUTS: [(Modifiers, Key, &str, &str); 19] = [
     (Modifiers::NONE, Key::F7, "prev", "F7"),
     (Modifiers::ALT, Key::ArrowDown, "next", "F8"),
     (Modifiers::ALT, Key::ArrowUp, "prev", "F7"),
+    (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z, "redo", "Ctrl+Y"),
+    (Modifiers::COMMAND, Key::Z, "undo", "Ctrl+Z"),
+    (Modifiers::COMMAND, Key::Y, "redo", "Ctrl+Y"),
+    (Modifiers::COMMAND, Key::F, "find", "Ctrl+F"),
+    (Modifiers::SHIFT, Key::F3, "find_prev", "Shift+F3"),
+    (Modifiers::NONE, Key::F3, "find_next", "F3"),
+    (Modifiers::COMMAND, Key::G, "goto_line", "Ctrl+G"),
     (Modifiers::NONE, Key::F5, "reload", "F5"),
     (Modifiers::COMMAND, Key::B, "sidebar", "Ctrl+B"),
     (Modifiers::NONE, Key::F11, "full_screen", "F11"),
@@ -47,7 +54,7 @@ fn keys_for(id: &str) -> &'static str {
 pub fn applies(id: &str, kind: Option<Kind>) -> bool {
     use Kind::*;
     match id {
-        "save_left" | "save_right" | "edit_mode" | "diffs_only" => kind == Some(Text),
+        "save_left" | "save_right" | "edit_mode" | "diffs_only" | "find" | "find_next" | "find_prev" | "goto_line" | "undo" | "redo" => kind == Some(Text),
         "copy_right" | "copy_left" => matches!(kind, Some(Text | Folder)),
         "next" | "prev" => matches!(kind, Some(Text | Hex)),
         "swap" => matches!(kind, Some(Text | Folder | Hex | Image)),
@@ -66,7 +73,7 @@ impl App {
         let mut hit = Vec::new();
         ctx.input_mut(|i| {
             for (mods, key, id, _) in SHORTCUTS {
-                if typing && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown) {
+                if typing && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Z | Key::Y) {
                     continue;
                 }
                 if i.consume_shortcut(&KeyboardShortcut::new(mods, key)) {
@@ -116,6 +123,12 @@ impl App {
             "swap" => self.command(Cmd::Swap),
             "edit_mode" => self.command(Cmd::EditMode),
             "diffs_only" => self.command(Cmd::DiffsOnly),
+            "undo" => self.command(Cmd::Undo),
+            "redo" => self.command(Cmd::Redo),
+            "find" => self.command(Cmd::Find),
+            "find_next" => self.command(Cmd::FindNext),
+            "find_prev" => self.command(Cmd::FindPrev),
+            "goto_line" => self.command(Cmd::GoToLine),
             "next" => self.command(Cmd::Next),
             "prev" => self.command(Cmd::Prev),
             "reload" => self.command(Cmd::Reload),
@@ -208,6 +221,14 @@ impl App {
             });
             ui.menu_button("Edit", |ui| {
                 ui.set_min_width(MENU_W);
+                item(ui, "Undo", "undo");
+                item(ui, "Redo", "redo");
+                ui.separator();
+                item(ui, "Find…", "find");
+                item(ui, "Find Next", "find_next");
+                item(ui, "Find Previous", "find_prev");
+                item(ui, "Go to Line…", "goto_line");
+                ui.separator();
                 item(ui, "Copy to Right", "copy_right");
                 item(ui, "Copy to Left", "copy_left");
                 ui.separator();

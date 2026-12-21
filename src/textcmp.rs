@@ -2,6 +2,7 @@
 
 use crate::chrome;
 use crate::diff::{self, DiffOptions, Row, RowKind};
+use crate::syntax::{self, Lang};
 use crate::util;
 use crate::{Cmd, Env, Info};
 use eframe::egui::{
@@ -9,6 +10,23 @@ use eframe::egui::{
     StrokeKind, TextEdit, Vec2, RichText, text::LayoutJob,
 };
 use std::ops::Range;
+
+type Snapshot = (String, String, bool, bool);
+
+/// A line being typed over in place.
+struct LineEdit {
+    line: usize,
+    right: bool,
+    buf: String,
+    focus: bool,
+}
+
+#[derive(Clone, Copy)]
+enum RowAct {
+    CopyAcross,
+    InsertBelow,
+    Delete,
+}
 
 pub struct TextTab {
     pub left_path: String,
@@ -29,9 +47,33 @@ pub struct TextTab {
     /// The line picked by a click, shown in full under the panes.
     sel_row: usize,
     /// The date, size, encoding and line ends under each path.
-    info_line: [String; 2],
+    /// Modified date of each loaded file.
+    when: [String; 2],
+    eol: [&'static str; 2],
+    lang: [Lang; 2],
+    syntax_on: bool,
+    show_ws: bool,
+    /// For each side and line: does it start inside a block comment?
+    block: [Vec<bool>; 2],
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    editing: Option<LineEdit>,
+    /// Which row and side a right-click menu is about.
+    ctx_target: std::cell::Cell<(usize, bool)>,
     load_secs: f32,
-    /// Lines of context kept around each difference in "Diffs only" view.
+    /// Find bar: text, case, and every line (row, on the right side) that holds a match.
+    find_open: bool,
+    find_text: String,
+    find_case: bool,
+    find_matches: Vec<(usize, bool)>,
+    find_cur: usize,
+    find_dirty: bool,
+    find_focus: bool,
+    /// Go to line bar.
+    goto_open: bool,
+    goto_text: String,
+    goto_right: bool,
+    goto_focus: bool,    /// Lines of context kept around each difference in "Diffs only" view.
     pub context_lines: usize,
     pub edit_mode: bool,
     pub left_dirty: bool,
@@ -67,9 +109,28 @@ impl TextTab {
             diffs_only: false,
             same_only: false,
             sel_row: 0,
-            info_line: Default::default(),
+            when: Default::default(),
+            eol: [""; 2],
+            lang: [Lang::Plain; 2],
+            syntax_on: true,
+            show_ws: false,
+            block: Default::default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            editing: None,
+            ctx_target: std::cell::Cell::new((0, false)),
             load_secs: 0.0,
-            context_lines: 2,
+            find_open: false,
+            find_text: String::new(),
+            find_case: false,
+            find_matches: Vec::new(),
+            find_cur: 0,
+            find_dirty: false,
+            find_focus: false,
+            goto_open: false,
+            goto_text: String::new(),
+            goto_right: false,
+            goto_focus: false,            context_lines: 2,
             edit_mode: false,
             left_dirty: false,
             right_dirty: false,
@@ -90,6 +151,7 @@ impl TextTab {
         let mut t = Self::new("", "", opts, false);
         t.left = left.to_string();
         t.right = right.to_string();
+        t.lang = [Lang::Rust; 2];
         t.recompute();
         t
     }
@@ -113,7 +175,8 @@ impl TextTab {
                     self.files[side] = path.clone();
                     self.bom[side] = f.bom;
                     self.lossy[side] = f.lossy;
-                    self.info_line[side] = describe_file(&path, &f);
+                    self.when[side] = file_when(&path);
+                    self.lang[side] = Lang::for_path(&path);
                     if f.lossy {
                         self.status = format!("{} is not UTF-8 text: it can be viewed but not saved", util::file_name(&self.files[side]));
                     }
@@ -128,6 +191,9 @@ impl TextTab {
                 Err(e) => self.status = e,
             }
         }
+        self.undo.clear();
+        self.redo.clear();
+        self.editing = None;
         self.recompute();
         self.load_secs = started.elapsed().as_secs_f32();
         if !self.hunks.is_empty() {
@@ -169,6 +235,9 @@ impl TextTab {
             0 => "No differences with the current rules".to_string(),
             n => format!("{n} difference section(s)   ·   Difference {} of {n}", self.cur + 1),
         };
+        if let Some(row) = self.rows.get(self.sel_row) {
+            s.push_str(&format!("   ·   {}", row_state(row.kind)));
+        }
         if self.files.iter().any(|f| !f.is_empty()) {
             s.push_str(&format!("   ·   Load time: {:.2} seconds", self.load_secs));
         }
@@ -191,11 +260,83 @@ impl TextTab {
             .unwrap_or(0);
         self.ll = l.iter().map(|s| s.to_string()).collect();
         self.rl = r.iter().map(|s| s.to_string()).collect();
+        self.block = [syntax::block_states(self.lang[0], &self.ll), syntax::block_states(self.lang[1], &self.rl)];
+        self.eol = [eol_name(&self.left), eol_name(&self.right)];
         if self.cur >= self.hunks.len() {
             self.cur = self.hunks.len().saturating_sub(1);
         }
+        self.find_dirty = true;
     }
 
+    /// Makes sure the row can be seen, whatever view is on, then scrolls to it and selects it.
+    fn reveal(&mut self, row: usize) {
+        if !self.view_indices().contains(&row) {
+            self.diffs_only = false;
+            self.same_only = false;
+        }
+        self.sel_row = row;
+        self.scroll_to = Some(row);
+    }
+
+    fn refresh_find(&mut self) {
+        self.find_dirty = false;
+        self.find_matches.clear();
+        if self.find_text.is_empty() {
+            return;
+        }
+        for (ri, row) in self.rows.iter().enumerate() {
+            if row.left.is_some_and(|l| !find_ranges(&self.ll[l], &self.find_text, self.find_case).is_empty()) {
+                self.find_matches.push((ri, false));
+            }
+            if row.right.is_some_and(|r| !find_ranges(&self.rl[r], &self.find_text, self.find_case).is_empty()) {
+                self.find_matches.push((ri, true));
+            }
+        }
+        self.find_cur = self.find_cur.min(self.find_matches.len().saturating_sub(1));
+    }
+
+    /// Jumps to the next (1) or previous (-1) match, wrapping round at the ends.
+    fn find_step(&mut self, dir: isize) {
+        if self.find_dirty {
+            self.refresh_find();
+        }
+        let n = self.find_matches.len();
+        if n == 0 {
+            self.status = if self.find_text.is_empty() { "Type something to find".into() } else { format!("\"{}\" was not found", self.find_text) };
+            return;
+        }
+        self.find_cur = (self.find_cur as isize + dir).rem_euclid(n as isize) as usize;
+        self.reveal(self.find_matches[self.find_cur].0);
+    }
+
+    /// After the text changes: the first match at or after the selected line.
+    fn find_from_selection(&mut self) {
+        self.refresh_find();
+        if self.find_matches.is_empty() {
+            return;
+        }
+        self.find_cur = self.find_matches.iter().position(|m| m.0 >= self.sel_row).unwrap_or(0);
+        self.reveal(self.find_matches[self.find_cur].0);
+    }
+
+    fn go_to_line(&mut self) {
+        let Ok(n) = self.goto_text.trim().parse::<usize>() else {
+            self.status = "Type a line number".into();
+            return;
+        };
+        let found = self.rows.iter().position(|r| if self.goto_right { r.right } else { r.left } == n.checked_sub(1));
+        match found {
+            Some(row) => {
+                self.reveal(row);
+                self.goto_open = false;
+                self.status.clear();
+            }
+            None => {
+                let len = if self.goto_right { self.rl.len() } else { self.ll.len() };
+                self.status = format!("There is no line {n}: the {} side has {len} lines", if self.goto_right { "right" } else { "left" });
+            }
+        }
+    }
     fn goto_hunk(&mut self, i: usize) {
         if self.hunks.is_empty() {
             return;
@@ -211,6 +352,7 @@ impl TextTab {
             self.status = "That side is not UTF-8 text, so copying from it would damage characters".into();
             return;
         }
+        self.snapshot();
         let (src_lines, dst_lines): (&Vec<String>, &Vec<String>) =
             if to_right { (&self.ll, &self.rl) } else { (&self.rl, &self.ll) };
         let pick = |r: &Row, src: bool| if to_right == src { r.left } else { r.right };
@@ -242,6 +384,151 @@ impl TextTab {
         self.recompute();
         if self.cur < self.hunks.len() {
             self.scroll_to = Some(self.hunks[self.cur].start);
+        }
+    }
+
+    fn snapshot(&mut self) {
+        self.undo.push((self.left.clone(), self.right.clone(), self.left_dirty, self.right_dirty));
+        if self.undo.len() > 100 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn undo_step(&mut self, redo: bool) {
+        let stack = if redo { &mut self.redo } else { &mut self.undo };
+        let Some(s) = stack.pop() else {
+            self.status = format!("Nothing to {}", if redo { "redo" } else { "undo" });
+            return;
+        };
+        let now = (self.left.clone(), self.right.clone(), self.left_dirty, self.right_dirty);
+        if redo {
+            self.undo.push(now);
+        } else {
+            self.redo.push(now);
+        }
+        (self.left, self.right, self.left_dirty, self.right_dirty) = s;
+        self.recompute();
+        self.status = if redo { "Redone" } else { "Undone" }.into();
+    }
+
+    /// False, with a message, when the side was not valid UTF-8 and so must not be changed.
+    fn writable(&mut self, right: bool) -> bool {
+        if self.lossy[right as usize] {
+            self.status = "That side is not UTF-8 text, so it cannot be changed here".into();
+            return false;
+        }
+        true
+    }
+
+    fn side_lines(&self, right: bool) -> Vec<String> {
+        if right { self.rl.clone() } else { self.ll.clone() }
+    }
+
+    fn set_lines(&mut self, right: bool, lines: Vec<String>) {
+        let joined = join_for(if right { &self.right } else { &self.left }, &lines);
+        if right {
+            self.right = joined;
+            self.right_dirty = true;
+        } else {
+            self.left = joined;
+            self.left_dirty = true;
+        }
+        self.recompute();
+    }
+
+    fn edit_line(&mut self, right: bool, idx: usize, new: String) {
+        let mut lines = self.side_lines(right);
+        if idx >= lines.len() || lines[idx] == new || !self.writable(right) {
+            return;
+        }
+        self.snapshot();
+        lines[idx] = new;
+        self.set_lines(right, lines);
+    }
+
+    /// Where a line goes when this row has none on the side: before the next line that does have one.
+    fn insert_pos(&self, row: usize, right: bool) -> usize {
+        let pick = |r: &Row| if right { r.right } else { r.left };
+        self.rows[row + 1..].iter().find_map(pick).unwrap_or(if right { self.rl.len() } else { self.ll.len() })
+    }
+
+    fn row_action(&mut self, act: RowAct, row: usize, right: bool) {
+        let Some(r) = self.rows.get(row).copied() else { return };
+        let mine = if right { r.right } else { r.left };
+        let theirs = if right { r.left } else { r.right };
+        match act {
+            RowAct::CopyAcross => {
+                let Some(src) = mine else { return };
+                if self.lossy[right as usize] {
+                    self.status = "That side is not UTF-8 text, so copying from it would damage characters".into();
+                    return;
+                }
+                let text = if right { self.rl[src].clone() } else { self.ll[src].clone() };
+                let dst_right = !right;
+                if !self.writable(dst_right) {
+                    return;
+                }
+                let mut lines = self.side_lines(dst_right);
+                match theirs {
+                    Some(d) => lines[d] = text,
+                    None => lines.insert(self.insert_pos(row, dst_right), text),
+                }
+                self.snapshot();
+                self.set_lines(dst_right, lines);
+            }
+            RowAct::InsertBelow => {
+                if !self.writable(right) {
+                    return;
+                }
+                let pos = match mine {
+                    Some(i) => i + 1,
+                    None => self.insert_pos(row, right),
+                };
+                let mut lines = self.side_lines(right);
+                lines.insert(pos, String::new());
+                self.snapshot();
+                self.set_lines(right, lines);
+                self.editing = Some(LineEdit { line: pos, right, buf: String::new(), focus: true });
+            }
+            RowAct::Delete => {
+                let Some(i) = mine else { return };
+                if !self.writable(right) {
+                    return;
+                }
+                let mut lines = self.side_lines(right);
+                lines.remove(i);
+                self.snapshot();
+                self.set_lines(right, lines);
+            }
+        }
+    }
+
+    fn set_eol(&mut self, right: bool, crlf: bool) {
+        if !self.writable(right) {
+            return;
+        }
+        self.snapshot();
+        let t = if right { &mut self.right } else { &mut self.left };
+        let unix = t.replace("\r\n", "\n");
+        *t = if crlf { unix.replace('\n', "\r\n") } else { unix };
+        if right {
+            self.right_dirty = true;
+        } else {
+            self.left_dirty = true;
+        }
+        self.recompute();
+    }
+
+    fn set_bom(&mut self, right: bool, bom: bool) {
+        if self.lossy[right as usize] || self.bom[right as usize] == bom {
+            return;
+        }
+        self.bom[right as usize] = bom;
+        if right {
+            self.right_dirty = true;
+        } else {
+            self.left_dirty = true;
         }
     }
 
@@ -298,6 +585,12 @@ impl TextTab {
         let mut save: Option<bool> = None;
         let mut go: Option<isize> = None;
         let mut swap = false;
+        let mut find_req: Option<isize> = None;
+        let mut find_edited = false;
+        let mut goto_req = false;
+        let mut lang_changed = false;
+        let mut eol_req: Option<(bool, bool)> = None;
+        let mut bom_req: Option<(bool, bool)> = None;
         for cmd in std::mem::take(&mut self.pending) {
             match cmd {
                 Cmd::Next => go = Some(1),
@@ -311,6 +604,26 @@ impl TextTab {
                     self.same_only = false;
                 }
                 Cmd::EditMode => self.edit_mode = !self.edit_mode,
+                Cmd::Undo => self.undo_step(false),
+                Cmd::Redo => self.undo_step(true),
+                Cmd::Find => {
+                    self.find_open = true;
+                    self.find_focus = true;
+                    self.goto_open = false;
+                }
+                Cmd::FindNext | Cmd::FindPrev => {
+                    if self.find_text.is_empty() {
+                        self.find_open = true;
+                        self.find_focus = true;
+                    } else {
+                        find_req = Some(if matches!(cmd, Cmd::FindNext) { 1 } else { -1 });
+                    }
+                }
+                Cmd::GoToLine => {
+                    self.goto_open = true;
+                    self.goto_focus = true;
+                    self.find_open = false;
+                }
             }
         }
         Panel::top(ui.scope_id().with("txt_top")).show(ui, |ui| {
@@ -359,6 +672,10 @@ impl TextTab {
                     ui.separator();
                     changed_opts |= ui.checkbox(&mut self.patience, "Patience algorithm").on_hover_text("Often reads better for code").changed();
                 });
+                ui.menu_button("Format ▾", |ui| {
+                    ui.checkbox(&mut self.syntax_on, "Syntax colours");
+                    ui.checkbox(&mut self.show_ws, "Show spaces and tabs");
+                });
                 ui.separator();
                 if chrome::tool_button(ui, "▶", "To right", false, true).on_hover_text("Make the right side match the left for this difference").clicked() {
                     copy = Some(true);
@@ -367,10 +684,10 @@ impl TextTab {
                     copy = Some(false);
                 }
                 ui.separator();
-                if chrome::tool_button(ui, "▼", "Next", false, true).on_hover_text("Next difference (F8 / Alt+Down)").clicked() {
+                if chrome::tool_button(ui, "▼", "Next Diff", false, true).on_hover_text("Next difference (F8 / Alt+Down)").clicked() {
                     go = Some(1);
                 }
-                if chrome::tool_button(ui, "▲", "Prev", false, true).on_hover_text("Previous difference (F7 / Alt+Up)").clicked() {
+                if chrome::tool_button(ui, "▲", "Prev Diff", false, true).on_hover_text("Previous difference (F7 / Alt+Up)").clicked() {
                     go = Some(-1);
                 }
                 ui.separator();
@@ -389,7 +706,7 @@ impl TextTab {
                 for (idx, col) in cols.iter_mut().enumerate() {
                     let right = idx == 1;
                     col.horizontal(|ui| {
-                        let w = (ui.available_width() - 150.0).max(60.0);
+                        let w = (ui.available_width() - 180.0).max(60.0);
                         let (path, dirty) = if right {
                             (&mut self.right_path, self.right_dirty)
                         } else {
@@ -403,6 +720,18 @@ impl TextTab {
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             reload = true;
                         }
+                        ui.menu_button("▾", |ui| {
+                            if env.recent.is_empty() {
+                                ui.label("No recent files yet");
+                            }
+                            for p in &env.recent {
+                                if ui.button(util::file_name(p)).on_hover_text(p).clicked() {
+                                    *path = p.clone();
+                                    reload = true;
+                                    ui.close();
+                                }
+                            }
+                        });
                         if ui.button("Browse…").clicked() {
                             if let Some(p) = rfd::FileDialog::new().pick_file() {
                                 *path = p.to_string_lossy().into_owned();
@@ -413,13 +742,119 @@ impl TextTab {
                             save = Some(right);
                         }
                     });
-                    let info = if self.info_line[idx].is_empty() { "Not from a file".to_string() } else { self.info_line[idx].clone() };
-                    col.label(RichText::new(info).size(12.0).color(env.pal.muted));
+                    col.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let m = |s: String| RichText::new(s).size(12.0).color(env.pal.muted);
+                        let bytes = (if idx == 1 { self.right.len() } else { self.left.len() }) + if self.bom[idx] { 3 } else { 0 };
+                        let has_text = bytes > 0 || !self.files[idx].is_empty();
+                        if !self.when[idx].is_empty() {
+                            ui.label(m(self.when[idx].clone()));
+                        }
+                        ui.label(m(if has_text { format!("{} bytes", thousands(bytes as u64)) } else { "Not from a file".into() }));
+                        ui.menu_button(m(self.lang[idx].name().to_string()), |ui| {
+                            for l in Lang::ALL {
+                                if ui.selectable_label(self.lang[idx] == l, l.name()).clicked() {
+                                    self.lang[idx] = l;
+                                    lang_changed = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        let enc = if self.lossy[idx] { "Not UTF-8" } else if self.bom[idx] { "UTF-8 BOM" } else { "UTF-8" };
+                        ui.add_enabled_ui(!self.lossy[idx], |ui| {
+                            ui.menu_button(m(enc.to_string()), |ui| {
+                                if ui.selectable_label(!self.bom[idx], "UTF-8").clicked() {
+                                    bom_req = Some((right, false));
+                                    ui.close();
+                                }
+                                if ui.selectable_label(self.bom[idx], "UTF-8 with BOM").clicked() {
+                                    bom_req = Some((right, true));
+                                    ui.close();
+                                }
+                            });
+                        });
+                        if !self.eol[idx].is_empty() {
+                            ui.menu_button(m(self.eol[idx].to_string()), |ui| {
+                                if ui.button("PC (CRLF): convert").clicked() {
+                                    eol_req = Some((right, true));
+                                    ui.close();
+                                }
+                                if ui.button("Unix (LF): convert").clicked() {
+                                    eol_req = Some((right, false));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    });
                 }
             });
+            if self.find_open {
+                ui.horizontal(|ui| {
+                    ui.label("Find:");
+                    let r = ui.add(TextEdit::singleline(&mut self.find_text).id(ui.scope_id().with("find_box")).desired_width(240.0).hint_text("text to find in either file"));
+                    if self.find_focus {
+                        r.request_focus();
+                        self.find_focus = false;
+                    }
+                    if r.changed() {
+                        find_edited = true;
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        find_req = Some(if ui.input(|i| i.modifiers.shift) { -1 } else { 1 });
+                        r.request_focus();
+                    }
+                    if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                        self.find_open = false;
+                    }
+                    if ui.checkbox(&mut self.find_case, "Match case").changed() {
+                        self.find_dirty = true;
+                        find_edited = true;
+                    }
+                    if ui.button("▼ Next").on_hover_text("F3").clicked() {
+                        find_req = Some(1);
+                    }
+                    if ui.button("▲ Previous").on_hover_text("Shift+F3").clicked() {
+                        find_req = Some(-1);
+                    }
+                    let count = if self.find_text.is_empty() {
+                        String::new()
+                    } else if self.find_matches.is_empty() {
+                        "No matches".to_string()
+                    } else {
+                        format!("{} of {}", self.find_cur + 1, self.find_matches.len())
+                    };
+                    ui.label(RichText::new(count).color(env.pal.muted));
+                    if ui.button("✕").on_hover_text("Close (Esc)").clicked() {
+                        self.find_open = false;
+                    }
+                });
+            }
+            if self.goto_open {
+                ui.horizontal(|ui| {
+                    ui.label("Go to line:");
+                    let r = ui.add(TextEdit::singleline(&mut self.goto_text).id(ui.scope_id().with("goto_box")).desired_width(90.0).hint_text("number"));
+                    if self.goto_focus {
+                        r.request_focus();
+                        self.goto_focus = false;
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        goto_req = true;
+                    }
+                    if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                        self.goto_open = false;
+                    }
+                    ui.selectable_value(&mut self.goto_right, false, "Left file");
+                    ui.selectable_value(&mut self.goto_right, true, "Right file");
+                    if ui.button("Go").clicked() {
+                        goto_req = true;
+                    }
+                    if ui.button("✕").on_hover_text("Close (Esc)").clicked() {
+                        self.goto_open = false;
+                    }
+                });
+            }
             ui.add_space(2.0);
-        });
-        if self.edit_mode {
+        });        if self.edit_mode {
             let mut edited = false;
             egui::CentralPanel::default().show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -491,6 +926,24 @@ impl TextTab {
         }
 
         // apply deferred actions
+        if lang_changed {
+            self.recompute();
+        }
+        if let Some((right, crlf)) = eol_req {
+            self.set_eol(right, crlf);
+        }
+        if let Some((right, bom)) = bom_req {
+            self.set_bom(right, bom);
+        }
+        if find_edited {
+            self.find_from_selection();
+        }
+        if let Some(d) = find_req {
+            self.find_step(d);
+        }
+        if goto_req {
+            self.go_to_line();
+        }
         if swap {
             std::mem::swap(&mut self.left, &mut self.right);
             std::mem::swap(&mut self.left_path, &mut self.right_path);
@@ -553,8 +1006,17 @@ impl TextTab {
         }
         let cur_range = self.hunks.get(self.cur).cloned();
         let sel_row = self.sel_row;
+        let finding = self.find_open && !self.find_text.is_empty();
+        let cur_match = self.find_matches.get(self.find_cur).copied();
         let mut clicked_row: Option<usize> = None;
         let mut copy_req: Option<(usize, bool)> = None;
+        let mut editing = self.editing.take();
+        let mut edit_done = false;
+        let mut edit_commit: Option<(usize, bool, String)> = None;
+        let mut edit_start: Option<(usize, bool)> = None;
+        let mut row_act: Option<(RowAct, usize, bool)> = None;
+        let dark = env.dark;
+        let ws = self.show_ws;
         let hscroll = self.hscroll;
         area.show_rows(ui, row_h, view.len(), |ui, range| {
             for vi in range {
@@ -566,6 +1028,17 @@ impl TextTab {
                 }
                 let lrect = Rect::from_min_size(rect.min, Vec2::new(pane_w, row_h));
                 let rrect = Rect::from_min_size(Pos2::new(lrect.right() + divider, rect.top()), Vec2::new(pane_w, row_h));
+                if let Some(p) = resp.interact_pointer_pos() {
+                    if resp.secondary_clicked() {
+                        self.ctx_target.set((ri, p.x >= rrect.min.x));
+                    }
+                    if resp.double_clicked() {
+                        let right = p.x >= rrect.min.x;
+                        if let Some(l) = if right { row.right } else { row.left } {
+                            edit_start = Some((l, right));
+                        }
+                    }
+                }
 
                 // which difference this row belongs to
                 let hi = self.hunks.partition_point(|h| h.end <= ri);
@@ -629,7 +1102,7 @@ impl TextTab {
                     (vec![], vec![])
                 };
                 let text_color = ui.visuals().text_color();
-                for (side, idx, lines, ranges) in [(lrect, row.left, &self.ll, inline.0), (rrect, row.right, &self.rl, inline.1)] {
+                for (is_right, (side, idx, lines, ranges)) in [(lrect, row.left, &self.ll, inline.0), (rrect, row.right, &self.rl, inline.1)].into_iter().enumerate() {
                     let Some(i) = idx else { continue };
                     let p = ui.painter();
                     if env.line_numbers {
@@ -644,14 +1117,81 @@ impl TextTab {
                     let clip = Rect::from_min_max(Pos2::new(side.min.x + margin_w + num_w, side.min.y), side.max);
                     let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.2) / 2.0);
                     let color = if row.kind == RowKind::Unimportant { pal.muted } else { text_color };
-                    let g = ui.fonts_mut(|f| f.layout_job(line_job(&lines[i], &ranges, &font, color, pal.changed_strong)));
+                    if let Some(st) = editing.as_mut().filter(|st| st.right == (is_right == 1) && st.line == i) {
+                        let box_rect = Rect::from_min_max(Pos2::new(clip.min.x, side.min.y), side.max);
+                        let r = ui.put(box_rect, TextEdit::singleline(&mut st.buf).id(ui.scope_id().with(("line_edit", is_right))).font(font.clone()).desired_width(f32::INFINITY));
+                        if st.focus {
+                            r.request_focus();
+                            st.focus = false;
+                        }
+                        if r.lost_focus() {
+                            if !ui.input(|i| i.key_pressed(Key::Escape)) {
+                                edit_commit = Some((st.line, st.right, st.buf.clone()));
+                            }
+                            edit_done = true;
+                        }
+                        continue;
+                    }
+                    let marks = if finding { find_ranges(&lines[i], &self.find_text, self.find_case) } else { Vec::new() };
+                    let mark_bg = if cur_match == Some((ri, is_right == 1)) { pal.arrow } else { pal.arrow.gamma_multiply(0.55) };
+                    let lang = self.lang[is_right];
+                    let fg: Vec<(Range<usize>, Color32)> = if self.syntax_on && row.kind != RowKind::Unimportant && lang != Lang::Plain {
+                        syntax::spans(lang, &lines[i], self.block[is_right].get(i).copied().unwrap_or(false)).0.into_iter().map(|(r, t)| (r, syntax::color(t, dark))).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let style = LineStyle { font: &font, color, hot: pal.changed_strong, mark_bg, fg: &fg, ws };
+                    let g = ui.fonts_mut(|f| f.layout_job(line_job(&lines[i], &ranges, &marks, &style)));
                     ui.painter().with_clip_rect(clip).galley(pos, g, color);
                 }
-            }
+                resp.context_menu(|ui| {
+                    let (_, right) = self.ctx_target.get();
+                    let mine = if right { row.right } else { row.left };
+                    if ui.add_enabled(mine.is_some(), egui::Button::new("Edit this line")).clicked() {
+                        if let Some(l) = mine {
+                            edit_start = Some((l, right));
+                        }
+                        ui.close();
+                    }
+                    let to = if right { "Copy line to the left" } else { "Copy line to the right" };
+                    if ui.add_enabled(mine.is_some(), egui::Button::new(to)).clicked() {
+                        row_act = Some((RowAct::CopyAcross, ri, right));
+                        ui.close();
+                    }
+                    if ui.button("Insert a blank line below").clicked() {
+                        row_act = Some((RowAct::InsertBelow, ri, right));
+                        ui.close();
+                    }
+                    if ui.add_enabled(mine.is_some(), egui::Button::new("Delete this line")).clicked() {
+                        row_act = Some((RowAct::Delete, ri, right));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.add_enabled(mine.is_some(), egui::Button::new("Copy line text")).clicked() {
+                        if let Some(l) = mine {
+                            ui.ctx().copy_text(if right { self.rl[l].clone() } else { self.ll[l].clone() });
+                        }
+                        ui.close();
+                    }
+                });            }
         });
         if max_scroll > 0.0 {
             ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
             ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
+        }
+        if edit_done {
+            editing = None;
+        }
+        self.editing = editing;
+        if let Some((line, right)) = edit_start {
+            let buf = if right { self.rl[line].clone() } else { self.ll[line].clone() };
+            self.editing = Some(LineEdit { line, right, buf, focus: true });
+        }
+        if let Some((line, right, text)) = edit_commit {
+            self.edit_line(right, line, text);
+        }
+        if let Some((act, row, right)) = row_act {
+            self.row_action(act, row, right);
         }
         if let Some((h, to_right)) = copy_req {
             self.cur = h;
@@ -681,7 +1221,8 @@ impl TextTab {
                 ui.label(RichText::new(arrow).color(env.pal.arrow));
                 match idx {
                     Some(i) => {
-                        ui.add(egui::Label::new(line_job(&lines[i], &ranges, &font, color, env.pal.changed_strong)).truncate());
+                        let style = LineStyle { font: &font, color, hot: env.pal.changed_strong, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false };
+                        ui.add(egui::Label::new(line_job(&lines[i], &ranges, &[], &style)).truncate());
                     }
                     None => {
                         ui.label(RichText::new("(no line on this side)").italics().color(env.pal.muted));
@@ -689,25 +1230,78 @@ impl TextTab {
                 }
             });
         }
+        let no = |i: Option<usize>, n: usize| i.map(|i| format!("{} of {n}", i + 1)).unwrap_or_else(|| "none".into());
+        let footer = match row {
+            Some(r) => format!("Left line {}   ·   Right line {}   ·   {}", no(r.left, self.ll.len()), no(r.right, self.rl.len()), row_state(r.kind)),
+            None => String::new(),
+        };
+        ui.label(RichText::new(footer).size(11.5).color(env.pal.muted));
     }
 }
 
-/// One line of code as a layout job, with the characters in `ranges` on a stronger background.
-fn line_job(text: &str, ranges: &[Range<usize>], font: &FontId, color: Color32, hot: Color32) -> LayoutJob {
+/// How one line is drawn.
+struct LineStyle<'a> {
+    font: &'a FontId,
+    color: Color32,
+    /// Background for the characters that differ inside a changed line.
+    hot: Color32,
+    /// Background for find matches.
+    mark_bg: Color32,
+    /// Foreground colours from syntax colouring.
+    fg: &'a [(Range<usize>, Color32)],
+    /// Show spaces and tabs as marks.
+    ws: bool,
+}
+
+/// One line of code as a layout job: changed characters on a stronger background, find matches marked.
+fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &LineStyle) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
-    let fmt = |bg: Color32| egui::TextFormat { font_id: font.clone(), color, background: bg, ..Default::default() };
-    if ranges.is_empty() {
-        job.append(&text.replace('\t', "    "), 0.0, fmt(Color32::TRANSPARENT));
+    let fmt = |color: Color32, bg: Color32| egui::TextFormat { font_id: st.font.clone(), color, background: bg, ..Default::default() };
+    if ranges.is_empty() && marks.is_empty() && st.fg.is_empty() && !st.ws {
+        job.append(&text.replace('\t', "    "), 0.0, fmt(st.color, Color32::TRANSPARENT));
         return job;
     }
     for (ci, ch) in text.chars().enumerate() {
-        let on = ranges.iter().any(|r| r.contains(&ci));
+        let color = st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color);
+        let bg = if marks.iter().any(|r| r.contains(&ci)) {
+            st.mark_bg
+        } else if ranges.iter().any(|r| r.contains(&ci)) {
+            st.hot
+        } else {
+            Color32::TRANSPARENT
+        };
         let mut buf = [0u8; 4];
-        let s: &str = if ch == '\t' { "    " } else { ch.encode_utf8(&mut buf) };
-        job.append(s, 0.0, fmt(if on { hot } else { Color32::TRANSPARENT }));
+        let s: &str = match ch {
+            '\t' if st.ws => "→   ",
+            '\t' => "    ",
+            ' ' if st.ws => "·",
+            _ => ch.encode_utf8(&mut buf),
+        };
+        job.append(s, 0.0, fmt(color, bg));
     }
     job
+}
+
+/// Where `needle` occurs in `line`, as ranges of characters.
+fn find_ranges(line: &str, needle: &str, case: bool) -> Vec<Range<usize>> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let hay: Vec<char> = line.chars().collect();
+    let nd: Vec<char> = needle.chars().collect();
+    let same = |a: char, b: char| if case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + nd.len() <= hay.len() {
+        if (0..nd.len()).all(|k| same(hay[i + k], nd[k])) {
+            out.push(i..i + nd.len());
+            i += nd.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 /// 1234567 as "1,234,567".
@@ -723,23 +1317,158 @@ fn thousands(n: u64) -> String {
     out
 }
 
-/// "20/12/2026 2:28 PM  228,425 bytes  UTF-8 BOM  PC": what the information row under each path shows.
-fn describe_file(path: &str, f: &util::TextFile) -> String {
-    let meta = std::fs::metadata(path).ok();
-    let size = meta.as_ref().map(|m| m.len()).unwrap_or(f.text.len() as u64);
-    let when = meta.and_then(|m| m.modified().ok()).map(|t| util::fmt_time(Some(t))).unwrap_or_default();
-    let encoding = if f.lossy { "Not UTF-8" } else if f.bom { "UTF-8 BOM" } else { "UTF-8" };
-    let crlf = f.text.matches("\r\n").count();
-    let lf = f.text.matches('\n').count() - crlf;
-    let eol = match (crlf > 0, lf > 0) {
+/// Joins lines the way the destination file already writes them: its line ends, and a final one if it had one.
+fn join_for(dst_text: &str, lines: &[String]) -> String {
+    let eol = if dst_text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut joined = lines.join(eol);
+    if !lines.is_empty() && (dst_text.ends_with('\n') || dst_text.is_empty()) {
+        joined.push_str(eol);
+    }
+    joined
+}
+
+/// The line ends a text uses, for the information row.
+fn eol_name(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    match (crlf > 0, lf > 0) {
         (true, false) => "PC (CRLF)",
         (false, true) => "Unix (LF)",
         (true, true) => "Mixed line ends",
         _ => "",
-    };
-    [when, format!("{} bytes", thousands(size)), encoding.to_string(), eol.to_string()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("   ")
+    }
+}
+
+fn row_state(kind: RowKind) -> &'static str {
+    match kind {
+        RowKind::Same => "Same",
+        RowKind::Unimportant => "Minor difference",
+        RowKind::Changed => "Different",
+        RowKind::LeftOnly => "Left only",
+        RowKind::RightOnly => "Right only",
+    }
+}
+
+/// When a file was last changed, as shown under its path.
+fn file_when(path: &str) -> String {
+    std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).map(|t| util::fmt_time(Some(t))).unwrap_or_default()
+}
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    fn tab() -> TextTab {
+        TextTab::from_text("a\nb\nc\nneedle\n", "a\nB\nc\nx\nneedle\n", DiffOptions::default())
+    }
+
+    #[test]
+    fn finds_by_character_with_or_without_case() {
+        assert_eq!(find_ranges("Foo foo", "FOO", false), vec![0..3, 4..7]);
+        assert_eq!(find_ranges("Foo foo", "foo", true), vec![4..7]);
+        assert!(find_ranges("abc", "", false).is_empty());
+        assert!(find_ranges("ab", "abc", false).is_empty());
+    }
+
+    #[test]
+    fn steps_through_matches_in_both_files_and_wraps() {
+        let mut t = tab();
+        t.find_text = "needle".into();
+        t.find_from_selection();
+        assert_eq!(t.find_matches.len(), 2, "one in each file");
+        assert_eq!(t.find_cur, 0);
+        t.find_step(1);
+        assert_eq!(t.find_cur, 1);
+        t.find_step(1);
+        assert_eq!(t.find_cur, 0, "wraps round");
+        t.find_step(-1);
+        assert_eq!(t.find_cur, 1, "and back");
+        t.find_text = "nothing like this".into();
+        t.find_dirty = true;
+        t.find_step(1);
+        assert!(t.find_matches.is_empty());
+        assert!(t.status.contains("not found"));
+    }
+
+    #[test]
+    fn go_to_line_uses_the_chosen_files_numbers() {
+        let mut t = tab();
+        t.goto_text = "4".into();
+        t.go_to_line();
+        assert_eq!(t.rows[t.sel_row].left, Some(3));
+        t.goto_right = true;
+        t.goto_text = "5".into();
+        t.go_to_line();
+        assert_eq!(t.rows[t.sel_row].right, Some(4));
+        t.goto_text = "99".into();
+        t.go_to_line();
+        assert!(t.status.contains("no line 99"));
+        t.goto_text = "abc".into();
+        t.go_to_line();
+        assert!(t.status.contains("line number"));
+    }
+
+    #[test]
+    fn a_hidden_match_switches_the_view_back_to_all() {
+        let mut t = tab();
+        t.diffs_only = true;
+        t.context_lines = 0;
+        t.goto_text = "1".into();
+        t.go_to_line();
+        assert!(!t.diffs_only, "line 1 is a matching line, hidden by the Diffs view");
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    fn tab() -> TextTab {
+        TextTab::from_text("a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\nx\r\n", DiffOptions::default())
+    }
+
+    #[test]
+    fn editing_a_line_keeps_line_ends_and_can_be_undone() {
+        let mut t = tab();
+        t.edit_line(false, 1, "bee".into());
+        assert_eq!(t.left, "a\r\nbee\r\nc\r\n");
+        assert!(t.left_dirty);
+        t.undo_step(false);
+        assert_eq!(t.left, "a\r\nb\r\nc\r\n");
+        assert!(!t.left_dirty);
+        t.undo_step(true);
+        assert_eq!(t.left, "a\r\nbee\r\nc\r\n");
+    }
+
+    #[test]
+    fn row_actions_copy_insert_and_delete() {
+        let mut t = tab();
+        let changed = t.rows.iter().position(|r| r.kind == RowKind::Changed).unwrap();
+        t.row_action(RowAct::CopyAcross, changed, true);
+        assert_eq!(t.left, "a\r\nB\r\nc\r\n");
+        let extra = t.rows.iter().position(|r| r.kind == RowKind::RightOnly).unwrap();
+        t.row_action(RowAct::CopyAcross, extra, true);
+        assert_eq!(t.left, "a\r\nB\r\nc\r\nx\r\n");
+        t.row_action(RowAct::Delete, extra, false);
+        assert_eq!(t.left, "a\r\nB\r\nc\r\n");
+        t.row_action(RowAct::InsertBelow, 0, false);
+        assert_eq!(t.ll, vec!["a", "", "B", "c"]);
+    }
+
+    #[test]
+    fn line_ends_and_names() {
+        let mut t = tab();
+        assert_eq!(t.eol[0], "PC (CRLF)");
+        t.set_eol(false, false);
+        assert_eq!(t.left, "a\nb\nc\n");
+        assert_eq!(t.eol[0], "Unix (LF)");
+        assert_eq!(eol_name("a\nb\r\n"), "Mixed line ends");
+    }
+
+    #[test]
+    fn a_non_utf8_side_is_not_edited() {
+        let mut t = tab();
+        t.lossy[0] = true;
+        t.edit_line(false, 0, "z".into());
+        assert_eq!(t.left, "a\r\nb\r\nc\r\n");
+    }
 }

@@ -13,6 +13,7 @@ mod mergecmp;
 mod panels;
 mod settings;
 mod shellmenu;
+mod syntax;
 mod textcmp;
 mod update;
 mod theme;
@@ -80,6 +81,12 @@ pub enum Cmd {
     Save(bool),
     DiffsOnly,
     EditMode,
+    Find,
+    FindNext,
+    FindPrev,
+    GoToLine,
+    Undo,
+    Redo,
 }
 
 /// Lines for the information panel: a name and its value.
@@ -90,6 +97,9 @@ pub struct Env {
     pub pal: util::Palette,
     pub font: f32,
     pub line_numbers: bool,
+    pub dark: bool,
+    /// Files used in recent text comparisons, for the drop-down beside each path.
+    pub recent: Vec<String>,
 }
 
 pub(crate) enum Body {
@@ -426,7 +436,16 @@ impl App {
     }
 
     pub(crate) fn body_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers };
+        let mut recent: Vec<String> = Vec::new();
+        for r in self.settings.recent.iter().filter(|r| r.kind == "text") {
+            for p in [&r.left, &r.right] {
+                if !p.is_empty() && !recent.contains(p) {
+                    recent.push(p.clone());
+                }
+            }
+        }
+        recent.truncate(12);
+        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {

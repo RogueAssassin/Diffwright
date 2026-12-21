@@ -60,6 +60,8 @@ with a self-signed certificate work on managed devices only once IT has deployed
 | Action | Shortcut |
 |---|---|
 | Next / previous difference | `F8` / `F7` |
+| Find / next / previous match | `Ctrl+F` / `F3` / `Shift+F3` |
+| Go to line | `Ctrl+G` |
 | Copy difference to right / left | `Alt+Right` / `Alt+Left` |
 | Open files / folders | `Ctrl+O` / `Ctrl+Shift+O` |
 | Save left / right | `Ctrl+S` / `Ctrl+Shift+S` |

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Find (Ctrl+F, F3, Shift+F3) searches both files and marks every match; Go to Line (Ctrl+G) jumps to a line number in
+  either file. Both open as a bar under the paths and switch the view back to All if the line was hidden.
+* Text compare: syntax colours for Rust, C-family, Python, shell/TOML/YAML and JSON (Format menu, or pick the type from
+  the info row); double-click or right-click a line to edit it in place, copy it across, insert or delete a line, with
+  Undo/Redo (Ctrl+Z / Ctrl+Y); the info row now has menus for file type, encoding (BOM) and line ends (CRLF/LF convert);
+  a recent-files drop-down beside each path; show spaces and tabs; and a footer with each side's line position.
+
 ## 1.3.0
 
 * The text compare looks and works like the familiar two-pane compare tools: a toolbar with All / Diffs / Same, Context,
