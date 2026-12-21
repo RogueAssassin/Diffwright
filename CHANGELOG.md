@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 * New Home page: a Sessions tree (New, Saved, and Auto-saved grouped by Today, Yesterday, the last 6 days and older) with
   a filter box, the chosen session's details with Open and Edit paths, and a launcher grid of all twelve tools. Files
