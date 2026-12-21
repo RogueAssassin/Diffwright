@@ -138,6 +138,17 @@ impl App {
             "text_reset" => self.settings.font_size = 14.0,
             "defaults" => self.show_settings = true,
             "about" => self.show_about = true,
+            "update_auto" => {
+                self.settings.check_updates = !self.settings.check_updates;
+                if self.settings.check_updates && !self.update.checking() {
+                    self.update = crate::update::start(ctx);
+                }
+            }
+            "update_now" => {
+                self.update = crate::update::start(ctx);
+                self.update_manual = true;
+                self.message = "Checking for updates…".into();
+            }
             _ => {}
         }
     }
@@ -239,6 +250,7 @@ impl App {
                 });
                 ui.separator();
                 item(ui, "Comparison Defaults…", "defaults");
+                check(ui, "Check for Updates Automatically", s.check_updates, "update_auto");
             });
             ui.menu_button("Help", |ui| {
                 ui.set_min_width(MENU_W);
@@ -251,6 +263,7 @@ impl App {
                         }
                     }
                 });
+                item(ui, "Check for Updates Now", "update_now");
                 item(ui, "About Diffwright", "about");
             });
         });
@@ -430,6 +443,12 @@ impl App {
                 let theme = if t.dark { "Dark" } else { "Light" };
                 if chrome::pill(ui, theme, t.popup_selected, t.foreground).on_hover_text("Switch theme").clicked() {
                     self.run(&ctx, if t.dark { "theme_light" } else { "theme_dark" });
+                }
+                if let Some(r) = self.update.available().cloned() {
+                    ui.add_space(8.0);
+                    if chrome::pill(ui, &format!("Update {}", r.version), t.accent, t.foreground).on_hover_text("A newer version is available: open its page").clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(r.url));
+                    }
                 }
             });
         });

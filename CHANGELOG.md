@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Optional update check. Settings > Check for Updates Automatically (off by default) asks GitHub for the latest
+  version when the program starts, and Help > Check for Updates Now does it once. A newer version shows an
+  "Update" label in the status bar and in About, linking to its release page. Nothing is downloaded or run, and
+  the request carries only the program name and version.
+
 ## 1.1.0
 
 * Text compare shows both files side by side on aligned rows. A centre gutter joins each difference

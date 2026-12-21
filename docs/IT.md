@@ -4,8 +4,21 @@ What Diffwright does on a computer, so it can be allow-listed with confidence.
 
 ## Network
 
-None. The program contains no networking code and no update check. The only link in the
-interface (the author's GitHub page in the About window) opens in the user's own browser when clicked.
+By default none. The only network use is an optional update check, which is **off until the user turns it on**
+(Settings > Check for Updates Automatically, or Help > Check for Updates Now for a single check):
+
+* One HTTPS GET to `api.github.com` (`repos/RogueAssassin/Diffwright/releases/latest`), with a timeout of
+  10 seconds, run on a background thread. The request carries only the name and version of the program
+  (`User-Agent: Diffwright/<version>`): no machine, user or usage data.
+* It reads the version number and release-page link from the reply, and only accepts a link that begins
+  `https://github.com/RogueAssassin/Diffwright/`. A newer version shows an "Update" label in the status
+  bar, which opens that page in the user's own browser when clicked.
+* It never downloads or runs an installer. Updating means installing the signed release the usual way,
+  or through your own software deployment.
+* To keep it off for everyone, leave the setting alone (it is saved in the settings file as
+  `check_updates`) or block `api.github.com` for the program. The program works the same with no network.
+
+The other link in the interface (the author's GitHub page in the About window) opens in the browser when clicked.
 
 ## Processes
 

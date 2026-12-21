@@ -8,7 +8,7 @@ your system and the steps to reproduce. Expect a first reply within a week.
 
 ## What Diffwright does on a computer
 
-It makes no network connections and starts no other programs; it reads and writes only the files
+Its only network use is an optional update check that is off by default (one request to GitHub for the latest version number; nothing is downloaded or run). It starts no other programs; it reads and writes only the files
 you choose and its own settings file. Details for IT teams are in [docs/IT.md](docs/IT.md).
 
 ## Supported versions

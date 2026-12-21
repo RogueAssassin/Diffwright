@@ -16,6 +16,11 @@ impl App {
             return;
         }
         let t = self.theme.clone();
+        let auto = self.settings.check_updates;
+        let upd = self.update.describe();
+        let upd_url = self.update.available().map(|r| r.url.clone());
+        let busy = self.update.checking();
+        let mut check_now = false;
         let mut open = true;
         egui::Window::new("About Diffwright").open(&mut open).collapsible(false).resizable(false).default_width(440.0).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -45,7 +50,8 @@ impl App {
                 row(ui, "Built", format!("{BUILD_DATE} ({PROFILE})"));
                 row(ui, "For", format!("{TARGET} · running on {} {}", std::env::consts::OS, std::env::consts::ARCH));
                 row(ui, "Settings", crate::settings::config_dir().map(|p| p.display().to_string()).unwrap_or_default());
-                row(ui, "Network", "Nothing is sent or downloaded".to_string());
+                row(ui, "Network", if auto { "Update check on start-up only (GitHub)" } else { "None: update checks are off" }.to_string());
+                row(ui, "Updates", upd.clone());
                 row(ui, "Made with", "Rust, egui 0.38".to_string());
             });
             ui.add_space(8.0);
@@ -56,8 +62,19 @@ impl App {
                 if ui.button("Open GitHub page").clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(AUTHOR_URL));
                 }
+                if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
+                    check_now = true;
+                }
+                if let Some(u) = &upd_url {
+                    if ui.button("Open download page").clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(u.clone()));
+                    }
+                }
             });
         });
         self.show_about = open;
+        if check_now {
+            self.update = crate::update::start(ctx);
+        }
     }
 }

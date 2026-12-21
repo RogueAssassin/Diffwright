@@ -13,6 +13,7 @@ mod mergecmp;
 mod panels;
 mod settings;
 mod textcmp;
+mod update;
 mod theme;
 mod util;
 
@@ -232,6 +233,10 @@ pub(crate) struct App {
     /// Waiting for the user to agree to lose changes: a tab id, or None for exit.
     pub(crate) confirm: Option<Option<u64>>,
     pub(crate) quit_anyway: bool,
+    pub(crate) update: update::State,
+    /// The user asked for this check, so say how it went in the status bar.
+    pub(crate) update_manual: bool,
+    update_started: bool,
 }
 
 impl App {
@@ -256,6 +261,9 @@ impl App {
             closed: Vec::new(),
             confirm: None,
             quit_anyway: false,
+            update: update::State::Idle,
+            update_manual: false,
+            update_started: false,
         };
         app.push(Body::Home);
         if let Some(k) = cli.demo {
@@ -506,6 +514,18 @@ impl eframe::App for App {
             self.take_paths(dropped);
         }
         self.shortcuts(&ctx);
+
+        // the optional update check: off unless the user turned it on
+        if self.settings.check_updates && self.persist && !self.update_started {
+            self.update_started = true;
+            self.update = update::start(&ctx);
+        }
+        let was_checking = self.update.checking();
+        update::poll(&mut self.update, env!("CARGO_PKG_VERSION"));
+        if was_checking && !self.update.checking() && self.update_manual {
+            self.update_manual = false;
+            self.message = self.update.describe();
+        }
 
         let mut actions: Vec<Action> = Vec::new();
         self.draw_panels(ui, &mut actions);

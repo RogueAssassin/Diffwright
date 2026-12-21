@@ -4,7 +4,7 @@
 
 # Diffwright File Compare
 
-A free, open-source file and folder comparison tool, written in Rust. No account, no licence key, no network.
+A free, open-source file and folder comparison tool, written in Rust. No account, no licence key, and no network use unless you turn on the optional update check.
 
 [![CI](https://github.com/RogueAssassin/Diffwright/actions/workflows/ci.yml/badge.svg)](https://github.com/RogueAssassin/Diffwright/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/RogueAssassin/Diffwright?label=release&color=2ea8e6)](https://github.com/RogueAssassin/Diffwright/releases/latest)
@@ -85,8 +85,7 @@ Drop two files or two folders onto the window to compare them.
 
 ## Privacy and managed devices
 
-Diffwright makes no network connections, starts no other programs and installs no services. It
-writes only its settings file. See [docs/IT.md](docs/IT.md).
+Diffwright makes no network connections unless you turn on the update check (off by default; it asks GitHub for the latest version number and never downloads anything). It starts no other programs and installs no services, and writes only its settings file. See [docs/IT.md](docs/IT.md).
 
 ## Where settings are kept
 

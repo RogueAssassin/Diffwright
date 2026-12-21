@@ -29,6 +29,8 @@ pub struct Settings {
     pub recent: Vec<Recent>,
     pub show_sidebar: bool,
     pub show_info: bool,
+    /// Ask GitHub for a newer release when the program starts. Off by default: it is the only network use.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             recent: Vec::new(),
             show_sidebar: true,
             show_info: true,
+            check_updates: false,
         }
     }
 }
