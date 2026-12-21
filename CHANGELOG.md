@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 * Optional update check. Settings > Check for Updates Automatically (off by default) asks GitHub for the latest
   version when the program starts, and Help > Check for Updates Now does it once. A newer version shows an
