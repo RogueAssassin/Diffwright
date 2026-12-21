@@ -62,6 +62,24 @@ $env:DW_SIGN_THUMBPRINT = '<thumbprint>'
 The program, uninstaller and installer are signed (SHA-256, timestamped) and the build fails if any
 of the three is not. `DW_TIMESTAMP_URL` overrides the timestamp server.
 
+### Signing in GitHub Actions
+
+The Installers workflow signs the Windows installer when two repository secrets exist, and builds
+it unsigned when they do not:
+
+| Secret | Value |
+|---|---|
+| `WINDOWS_SIGN_PFX_BASE64` | the code-signing certificate with its private key as a `.pfx`, base64-encoded |
+| `WINDOWS_SIGN_PFX_PASSWORD` | the password of that `.pfx` |
+
+Encode the file with `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx')) | Set-Clipboard`,
+then paste it into Settings > Secrets and variables > Actions. The workflow imports the certificate
+for the build only, signs the program, uninstaller and installer, and fails the build unless every
+file reports `Valid` with a timestamp, so a self-signed certificate is rejected there. Keep the
+`.pfx` and its password out of the repository. Signing keys from an HSM or cloud service (an EV
+token, Azure Artifact Signing) cannot be exported as a `.pfx`; those need that service's own
+signing action instead.
+
 | Audience | Certificate |
 |---|---|
 | Managed devices | A private or self-signed certificate works only after IT deploys it (Trusted Root and Trusted Publishers, by Intune or Group Policy). Or sign with your organisation's code-signing CA. |
