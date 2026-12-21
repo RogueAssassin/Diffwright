@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 * The text compare looks and works like the familiar two-pane compare tools: a toolbar with All / Diffs / Same, Context,
   Minor, Rules, copy, next/previous, swap, reload and edit; a date, size, encoding and line-end row under each path; red
