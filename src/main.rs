@@ -15,12 +15,14 @@ mod settings;
 mod shellmenu;
 mod syntax;
 mod textcmp;
+mod options;
+mod tools;
 mod update;
 mod theme;
 mod util;
 
 use diff::DiffOptions;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use settings::{Recent, Settings};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -69,6 +71,9 @@ pub enum Action {
     Home,
     SaveSession(String, Recent),
     DeleteSession(usize),
+    DeleteRecent(usize),
+    /// Say something in the status bar.
+    Notice(String),
 }
 
 /// Things the menus and keys ask the comparison in front to do.
@@ -178,6 +183,7 @@ impl Body {
             left: left.clone(),
             right: right.clone(),
             base: base.cloned().unwrap_or_default(),
+            ..Default::default()
         })
     }
 }
@@ -275,6 +281,13 @@ pub(crate) struct App {
     /// The user asked for this check, so say how it went in the status bar.
     pub(crate) update_manual: bool,
     update_started: bool,
+    pub(crate) home_sel: Option<home::HomeSel>,
+    pub(crate) home_filter: String,
+    /// The launcher tile the pointer was over, so files dropped on it open that tool.
+    pub(crate) home_hover: Option<&'static str>,
+    pub(crate) log: Vec<String>,
+    pub(crate) options_page: &'static str,
+    last_title: String,
 }
 
 impl App {
@@ -302,7 +315,14 @@ impl App {
             update: update::State::Idle,
             update_manual: false,
             update_started: false,
+            home_sel: None,
+            home_filter: String::new(),
+            home_hover: None,
+            log: Vec::new(),
+            options_page: "general",
+            last_title: String::new(),
         };
+        app.log(format!("{APP_NAME} {} started", env!("CARGO_PKG_VERSION")));
         app.push(Body::Home);
         if let Some(k) = cli.demo {
             app.demo(k);
@@ -353,6 +373,38 @@ impl App {
         }
     }
 
+    /// Files dropped on a launcher tile open that tool with them.
+    fn drop_on_tool(&mut self, tool: &tools::Tool, paths: Vec<String>) {
+        match (tool.kind, paths.as_slice()) {
+            (None, _) => self.message = format!("{} is planned: {}.", tool.title, tool.planned),
+            (Some(k), [l, r, ..]) => self.open(k, l, r, true),
+            (Some(k), [l]) => self.open(k, l, "", false),
+            (Some(_), []) => {}
+        }
+    }
+
+    /// The window title names the tab and its tool, like "Left - Text Compare - Diffwright".
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let tab = &self.tabs[self.active];
+        let title = match tab.body.kind() {
+            None => format!("Home - {APP_NAME}"),
+            Some(k) => format!("{} - {} - {APP_NAME}", tab.title(), tools::by_kind(k).title),
+        };
+        if title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+    }
+
+    /// Adds a line to the log shown under folder comparisons.
+    pub(crate) fn log(&mut self, text: impl AsRef<str>) {
+        let stamp = util::fmt_time(Some(std::time::SystemTime::now()));
+        self.log.push(format!("{stamp} UTC  {}", text.as_ref()));
+        if self.log.len() > 500 {
+            self.log.remove(0);
+        }
+    }
+
     fn opts(&self) -> DiffOptions {
         DiffOptions {
             ignore_case: self.settings.ignore_case,
@@ -368,6 +420,8 @@ impl App {
             Kind::Text => {
                 let mut t = textcmp::TextTab::new(l, r, self.opts(), self.settings.patience);
                 t.context_lines = self.settings.context_lines;
+                t.syntax_on = self.settings.syntax_default;
+                t.show_ws = self.settings.show_ws_default;
                 Body::Text(Box::new(t))
             }
             Kind::Folder => Body::Folder(Box::new(foldercmp::FolderTab::new(l, r, self.settings.folder))),
@@ -375,8 +429,9 @@ impl App {
             Kind::Image => Body::Image(Box::new(imagecmp::ImageTab::new(l, r))),
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
         };
+        self.log(format!("Load comparison: {l} <-> {r}"));
         if record && (!l.is_empty() || !r.is_empty()) {
-            self.settings.push_recent(Recent { kind: kind.key().into(), left: l.into(), right: r.into(), base: String::new() });
+            self.settings.push_recent(Recent { kind: kind.key().into(), left: l.into(), right: r.into(), ..Default::default() });
         }
         self.push(body);
     }
@@ -401,6 +456,7 @@ impl App {
     }
 
     fn demo(&mut self, kind: Kind) {
+        self.log(format!("Load comparison: sample {}", tools::by_kind(kind).title));
         let body = match kind {
             Kind::Text => Body::Text(Box::new(textcmp::TextTab::from_text(demo::LEFT_CODE, demo::RIGHT_CODE, self.opts()))),
             Kind::Folder => {
@@ -436,6 +492,12 @@ impl App {
             Action::New(k) => self.open(k, "", "", false),
             Action::Demo(k) => self.demo(k),
             Action::Home => self.active = 0,
+            Action::Notice(s) => self.message = s,
+            Action::DeleteRecent(i) => {
+                if i < self.settings.recent.len() {
+                    self.settings.recent.remove(i);
+                }
+            }
             Action::SaveSession(name, recent) => {
                 self.settings.sessions.retain(|s| s.name != name);
                 self.settings.sessions.insert(0, settings::Session { name: name.clone(), recent });
@@ -480,38 +542,12 @@ impl App {
                 Body::Home => self.home(ui, actions),
                 Body::Text(t) => t.ui(ui, &env, actions),
                 Body::Folder(t) => t.ui(ui, &env, actions),
-                Body::Hex(t) => t.ui(ui, &env),
-                Body::Image(t) => t.ui(ui, &env),
-                Body::Merge(t) => t.ui(ui, &env),
+                Body::Hex(t) => t.ui(ui, &env, actions),
+                Body::Image(t) => t.ui(ui, &env, actions),
+                Body::Merge(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });
-    }
-
-    pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
-        if !self.show_settings {
-            return;
-        }
-        let mut open = true;
-        egui::Window::new("Comparison Defaults").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label(RichText::new("New text comparisons").strong());
-            ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");
-            ui.add_enabled_ui(self.settings.ignore_unimportant, |ui| {
-                ui.checkbox(&mut self.settings.ignore_case, "Case");
-                ui.checkbox(&mut self.settings.ignore_edge_ws, "Spaces at line edges");
-                ui.checkbox(&mut self.settings.ignore_all_ws, "All spaces");
-                ui.checkbox(&mut self.settings.ignore_blank_lines, "Blank lines");
-            });
-            ui.checkbox(&mut self.settings.patience, "Use the patience algorithm");
-            ui.horizontal(|ui| {
-                ui.label("Number of context lines:");
-                ui.add(egui::DragValue::new(&mut self.settings.context_lines).range(0..=50));
-            });
-            ui.separator();
-            ui.label(RichText::new("New folder comparisons").strong());
-            foldercmp::rules_ui(ui, &mut self.settings.folder);
-        });
-        self.show_settings = open;
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -569,8 +605,12 @@ impl eframe::App for App {
 
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
         if !dropped.is_empty() {
-            self.take_paths(dropped);
+            match (self.active, self.home_hover.and_then(tools::by_id)) {
+                (0, Some(tool)) => self.drop_on_tool(tool, dropped),
+                _ => self.take_paths(dropped),
+            }
         }
+        self.sync_title(&ctx);
         self.shortcuts(&ctx);
 
         // the optional update check: off unless the user turned it on

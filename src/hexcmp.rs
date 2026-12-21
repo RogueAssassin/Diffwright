@@ -1,7 +1,8 @@
 //! Byte-by-byte comparison of two files.
 
 use crate::util;
-use crate::{Cmd, Env, Info};
+use crate::chrome;
+use crate::{Action, Cmd, Env, Info};
 use eframe::egui::{self, Align2, FontId, Key, Panel, Pos2, Rect, ScrollArea, Sense, TextEdit, Vec2};
 
 const PER_ROW: usize = 16;
@@ -131,7 +132,7 @@ impl HexTab {
         s
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
         let mut reload = false;
         let mut go: Option<isize> = None;
         for cmd in std::mem::take(&mut self.pending) {
@@ -149,6 +150,10 @@ impl HexTab {
         }
         Panel::top(ui.scope_id().with("hex_top")).show(ui, |ui| {
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                chrome::session_buttons(ui, env, actions, chrome::recent_of("hex", &self.left_path, &self.right_path, ""));
+            });
             ui.columns(2, |cols| {
                 for (idx, col) in cols.iter_mut().enumerate() {
                     col.horizontal(|ui| {

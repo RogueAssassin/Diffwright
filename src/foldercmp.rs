@@ -1,5 +1,6 @@
 //! Folder comparison: recursive scan in the background, filters, copy and delete.
 
+use crate::chrome;
 use crate::util;
 use crate::{Action, Cmd, Env, Info, Kind};
 use eframe::egui::{self, Align2, FontId, Key, Panel, Pos2, Rect, ScrollArea, Sense, TextEdit, Vec2};
@@ -591,6 +592,10 @@ impl FolderTab {
         }
         Panel::top(ui.scope_id().with("fld_top")).show(ui, |ui| {
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                chrome::session_buttons(ui, env, actions, chrome::recent_of("folder", &self.left, &self.right, ""));
+            });
             ui.columns(2, |cols| {
                 for (idx, col) in cols.iter_mut().enumerate() {
                     col.horizontal(|ui| {

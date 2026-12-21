@@ -1,7 +1,9 @@
 //! The window's own drawn pieces: the icon strip, sidebar rows, comparison badges and pills.
 
+use crate::settings::Recent;
 use crate::theme::Theme;
-use crate::Kind;
+use crate::tools::Tool;
+use crate::{Action, Env, Kind};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 pub const RAIL_W: f32 = 44.0;
@@ -129,4 +131,90 @@ pub fn rail_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, tip: &str, on: bool
         }
     }
     resp.on_hover_text(tip).clicked()
+}
+
+/// A launcher tile on the Home page: a coloured square with two small pages, the abbreviation and the name.
+pub fn tool_tile(ui: &mut egui::Ui, t: &Theme, tool: &Tool, selected: bool) -> egui::Response {
+    let ready = tool.kind.is_some();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(150.0, 104.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, 8.0, t.accent.gamma_multiply(0.16));
+    } else if resp.hovered() {
+        p.rect_filled(rect, 8.0, t.popup_selected.gamma_multiply(0.5));
+    }
+    let icon = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 36.0), Vec2::splat(52.0));
+    p.rect_filled(icon, 10.0, if ready { tool.color } else { tool.color.gamma_multiply(0.45) });
+    let page = Color32::from_white_alpha(if ready { 210 } else { 110 });
+    p.rect_filled(Rect::from_min_size(icon.min + Vec2::new(9.0, 8.0), Vec2::new(15.0, 20.0)), 2.0, page);
+    p.rect_filled(Rect::from_min_size(icon.min + Vec2::new(28.0, 8.0), Vec2::new(15.0, 20.0)), 2.0, page);
+    p.text(Pos2::new(icon.center().x, icon.bottom() - 9.0), Align2::CENTER_CENTER, tool.abbr, FontId::proportional(11.5), Color32::WHITE);
+    p.text(Pos2::new(rect.center().x, rect.top() + 78.0), Align2::CENTER_CENTER, tool.title, FontId::proportional(13.0), if ready { t.foreground } else { t.chrome_text });
+    if !ready {
+        p.text(Pos2::new(rect.center().x, rect.top() + 94.0), Align2::CENTER_CENTER, "Planned", FontId::proportional(10.5), t.chrome_text);
+    }
+    resp
+}
+
+/// The Home and Sessions buttons that start every tool's toolbar. `current` is what the tab has open, so it can be saved.
+pub fn session_buttons(ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>, current: Option<Recent>) {
+    if tool_button(ui, "⌂", "Home", false, true).on_hover_text("Back to the Home page").clicked() {
+        actions.push(Action::Home);
+    }
+    let btn = tool_button(ui, "▤", "Sessions", false, true).on_hover_text("Save this comparison, or open a saved or recent one");
+    let id = ui.make_persistent_id("session_name");
+    let mut name: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+    egui::Popup::menu(&btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_min_width(280.0);
+        let short = |p: &str| if p.is_empty() { "(empty)".to_string() } else { crate::util::file_name(p).to_string() };
+        ui.label(egui::RichText::new("Save this comparison").strong());
+        if name.is_empty() {
+            if let Some(c) = &current {
+                name = format!("{} ↔ {}", short(&c.left), short(&c.right));
+            }
+        }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut name).desired_width(190.0));
+            let save = ui.add_enabled(current.is_some(), egui::Button::new("Save")).on_disabled_hover_text("Load a file on at least one side first");
+            if save.clicked() && !name.trim().is_empty() {
+                if let Some(c) = &current {
+                    actions.push(Action::SaveSession(name.trim().to_string(), c.clone()));
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        ui.label(egui::RichText::new("Saved sessions").strong());
+        if env.sessions.is_empty() {
+            ui.label(egui::RichText::new("None yet").color(env.pal.muted));
+        }
+        for (i, (n, r)) in env.sessions.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.button(n).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
+                    actions.push(Action::OpenRecent(r.clone()));
+                    ui.close();
+                }
+                if ui.small_button("✕").on_hover_text("Forget this session").clicked() {
+                    actions.push(Action::DeleteSession(i));
+                }
+            });
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Recent").strong());
+        if env.recent_runs.is_empty() {
+            ui.label(egui::RichText::new("Nothing opened yet").color(env.pal.muted));
+        }
+        for r in &env.recent_runs {
+            let text = format!("{}  ·  {} ↔ {}", r.kind, short(&r.left), short(&r.right));
+            if ui.button(text).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
+                actions.push(Action::OpenRecent(r.clone()));
+                ui.close();
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, name));
+}
+/// What a tab has open, in the form a session is saved in; None while both sides are empty.
+pub fn recent_of(kind: &str, left: &str, right: &str, base: &str) -> Option<Recent> {
+    (!left.is_empty() || !right.is_empty()).then(|| Recent { kind: kind.into(), left: left.into(), right: right.into(), base: base.into(), ..Default::default() })
 }

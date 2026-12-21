@@ -51,11 +51,10 @@ pub struct TextTab {
     when: [String; 2],
     eol: [&'static str; 2],
     lang: [Lang; 2],
-    syntax_on: bool,
+    pub syntax_on: bool,
     /// First visible row and how many rows fit, as last drawn, for the overview map.
     vp: (usize, usize),
-    session_name: String,
-    show_ws: bool,
+    pub show_ws: bool,
     /// For each side and line: does it start inside a block comment?
     block: [Vec<bool>; 2],
     undo: Vec<Snapshot>,
@@ -117,7 +116,6 @@ impl TextTab {
             lang: [Lang::Plain; 2],
             syntax_on: true,
             vp: (0, 0),
-            session_name: String::new(),
             show_ws: false,
             block: Default::default(),
             undo: Vec::new(),
@@ -655,55 +653,7 @@ impl TextTab {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if chrome::tool_button(ui, "⌂", "Home", false, true).on_hover_text("Back to the Home page").clicked() {
-                    actions.push(Action::Home);
-                }
-                let sessions_btn = chrome::tool_button(ui, "▤", "Sessions", false, true).on_hover_text("Save this comparison, or open a saved or recent one");
-                egui::Popup::menu(&sessions_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_min_width(280.0);
-                    let name = |p: &str| if p.is_empty() { "(empty)".to_string() } else { util::file_name(p).to_string() };
-                    ui.label(RichText::new("Save this comparison").strong());
-                    if self.session_name.is_empty() {
-                        self.session_name = format!("{} ↔ {}", name(&self.left_path), name(&self.right_path));
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add(TextEdit::singleline(&mut self.session_name).desired_width(190.0));
-                        let can = !self.left_path.is_empty() || !self.right_path.is_empty();
-                        if ui.add_enabled(can, egui::Button::new("Save")).on_disabled_hover_text("Load a file on at least one side first").clicked() && !self.session_name.trim().is_empty() {
-                            let recent = crate::settings::Recent { kind: "text".into(), left: self.left_path.clone(), right: self.right_path.clone(), base: String::new() };
-                            actions.push(Action::SaveSession(self.session_name.trim().to_string(), recent));
-                            ui.close();
-                        }
-                    });
-                    ui.separator();
-                    ui.label(RichText::new("Saved sessions").strong());
-                    if env.sessions.is_empty() {
-                        ui.label(RichText::new("None yet").color(env.pal.muted));
-                    }
-                    for (i, (n, r)) in env.sessions.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            if ui.button(n).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
-                                actions.push(Action::OpenRecent(r.clone()));
-                                ui.close();
-                            }
-                            if ui.small_button("✕").on_hover_text("Forget this session").clicked() {
-                                actions.push(Action::DeleteSession(i));
-                            }
-                        });
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Recent").strong());
-                    if env.recent_runs.is_empty() {
-                        ui.label(RichText::new("Nothing opened yet").color(env.pal.muted));
-                    }
-                    for r in &env.recent_runs {
-                        let text = format!("{}  ·  {} ↔ {}", r.kind, name(&r.left), name(&r.right));
-                        if ui.button(text).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
-                            actions.push(Action::OpenRecent(r.clone()));
-                            ui.close();
-                        }
-                    }
-                });
+                chrome::session_buttons(ui, env, actions, chrome::recent_of("text", &self.left_path, &self.right_path, ""));
                 ui.separator();
                 let all = !self.diffs_only && !self.same_only;
                 if chrome::tool_button(ui, "≡", "All", all, true).on_hover_text("Show every line").clicked() {

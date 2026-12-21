@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* New Home page: a Sessions tree (New, Saved, and Auto-saved grouped by Today, Yesterday, the last 6 days and older) with
+  a filter box, the chosen session's details with Open and Edit paths, and a launcher grid of all twelve tools. Files
+  dropped on a tool icon open that tool. Tools not built yet are shown as Planned.
+* Menus are now Session, File, Actions (folder compares), Edit, Search, View, Tools and Help. Home and Sessions buttons
+  start every tool's toolbar. The window title names the tab and its tool.
+* New Options window (Tools, Options) with a General page and a page for each tool; new settings for the Auto-saved list,
+  the folder log and the starting state of syntax colours and visible spaces. Folder comparisons get a log pane (View, Log Pane).
+* 3-Way Merge is now called Text Merge.
+
 ## 1.5.0
 
 * Text compare: Home and Sessions buttons (save the comparison under a name, reopen saved or recent ones); a wider

@@ -10,13 +10,20 @@ pub struct Session {
     pub recent: Recent,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Recent {
     pub kind: String,
     pub left: String,
     pub right: String,
     #[serde(default)]
     pub base: String,
+    /// When it was opened, in seconds since 1970; 0 for entries saved before this was kept.
+    #[serde(default)]
+    pub when: u64,
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -39,6 +46,15 @@ pub struct Settings {
     pub show_info: bool,
     /// Ask GitHub for a newer release when the program starts. Off by default: it is the only network use.
     pub check_updates: bool,
+    /// Keep a list of the comparisons opened (the Auto-saved group on Home, Open Recent).
+    pub record_recent: bool,
+    pub recent_limit: usize,
+    /// The log under folder comparisons.
+    pub show_log: bool,
+    /// New text comparisons start with syntax colours / with spaces and tabs shown.
+    pub syntax_default: bool,
+    pub show_ws_default: bool,
+    pub show_home_keys: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +76,12 @@ impl Default for Settings {
             show_sidebar: true,
             show_info: true,
             check_updates: false,
+            record_recent: true,
+            recent_limit: 12,
+            show_log: true,
+            syntax_default: true,
+            show_ws_default: false,
+            show_home_keys: true,
         }
     }
 }
@@ -99,10 +121,14 @@ impl Settings {
         }
     }
 
-    pub fn push_recent(&mut self, r: Recent) {
+    pub fn push_recent(&mut self, mut r: Recent) {
+        if !self.record_recent {
+            return;
+        }
+        r.when = now_secs();
         self.recent
             .retain(|x| !(x.kind == r.kind && x.left == r.left && x.right == r.right && x.base == r.base));
         self.recent.insert(0, r);
-        self.recent.truncate(12);
+        self.recent.truncate(self.recent_limit.clamp(1, 100));
     }
 }

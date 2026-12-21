@@ -1,7 +1,8 @@
 //! Picture comparison: side by side, difference map and blended overlay.
 
 use crate::util;
-use crate::{Cmd, Env, Info};
+use crate::chrome;
+use crate::{Action, Cmd, Env, Info};
 use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Key, Panel, Pos2, Rect, Sense, TextEdit, TextureHandle, TextureOptions, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,7 +172,7 @@ impl ImageTab {
         if self.status.is_empty() { self.difference() } else { self.status.clone() }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
         let mut reload = false;
         for cmd in std::mem::take(&mut self.pending) {
             match cmd {
@@ -190,6 +191,10 @@ impl ImageTab {
         let mut rebuild = false;
         Panel::top(ui.scope_id().with("img_top")).show(ui, |ui| {
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                chrome::session_buttons(ui, env, actions, chrome::recent_of("image", &self.left_path, &self.right_path, ""));
+            });
             ui.columns(2, |cols| {
                 for (idx, col) in cols.iter_mut().enumerate() {
                     col.horizontal(|ui| {

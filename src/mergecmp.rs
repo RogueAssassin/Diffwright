@@ -2,7 +2,8 @@
 
 use crate::diff::{self, MergeChunk, Side};
 use crate::util;
-use crate::{Cmd, Env, Info};
+use crate::chrome;
+use crate::{Action, Cmd, Env, Info};
 use eframe::egui::{self, Align2, Color32, FontId, Key, Panel, Pos2, Rect, RichText, ScrollArea, Sense, TextEdit, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,12 +171,16 @@ impl MergeTab {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
         let mut reload = false;
         let mut take_all: Option<Choice> = None;
         let mut save = false;
         Panel::top(ui.scope_id().with("mrg_top")).show(ui, |ui| {
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                chrome::session_buttons(ui, env, actions, chrome::recent_of("merge", &self.left_path, &self.right_path, &self.base_path));
+            });
             for (label, which) in [("Base (ancestor)", 0), ("Left (mine)", 1), ("Right (theirs)", 2)] {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).color(env.pal.muted));

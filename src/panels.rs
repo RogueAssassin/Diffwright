@@ -12,7 +12,7 @@ pub const KINDS: [(Kind, &str, &str); 5] = [
     (Kind::Folder, "Folder Compare", "Two folder trees; copy, delete and open differences"),
     (Kind::Hex, "Hex Compare", "The exact bytes that differ in any file"),
     (Kind::Image, "Picture Compare", "Side by side, difference map and overlay"),
-    (Kind::Merge, "3-Way Merge", "Two edits of one original, with conflicts to resolve"),
+    (Kind::Merge, "Text Merge", "Two edits of one original, with conflicts to resolve"),
 ];
 
 /// Every command with a key: the keys, the command and how the menu shows them.
@@ -91,6 +91,9 @@ impl App {
             return;
         }
         self.message.clear();
+        if let Some(n) = command_name(id) {
+            self.log(n);
+        }
         match id {
             "new_text" => self.handle(Action::New(Kind::Text)),
             "new_folder" => self.handle(Action::New(Kind::Folder)),
@@ -149,7 +152,8 @@ impl App {
             "larger" => self.settings.font_size = (self.settings.font_size + 1.0).min(24.0),
             "smaller" => self.settings.font_size = (self.settings.font_size - 1.0).max(10.0),
             "text_reset" => self.settings.font_size = 14.0,
-            "defaults" => self.show_settings = true,
+            "options" | "defaults" => self.show_settings = true,
+            "log" => self.settings.show_log = !self.settings.show_log,
             "about" => self.show_about = true,
             "update_auto" => {
                 self.settings.check_updates = !self.settings.check_updates;
@@ -172,6 +176,7 @@ impl App {
         let cmd = std::cell::Cell::new(None::<&'static str>);
         let mut open_recent = None;
         let mut demo = None;
+        let mut new_tool: Option<Kind> = None;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(10.0, 4.0);
             let item = |ui: &mut egui::Ui, label: &str, id: &'static str| {
@@ -189,16 +194,17 @@ impl App {
                     ui.close();
                 }
             };
-            ui.menu_button("File", |ui| {
+            ui.menu_button("Session", |ui| {
                 ui.set_min_width(MENU_W);
-                item(ui, "New Text Compare", "new_text");
-                item(ui, "New Folder Compare", "new_folder");
-                item(ui, "New Hex Compare", "new_hex");
-                item(ui, "New Picture Compare", "new_image");
-                item(ui, "New 3-Way Merge", "new_merge");
-                ui.separator();
-                item(ui, "Open Files…", "open_files");
-                item(ui, "Open Folders…", "open_folders");
+                ui.menu_button("New Session", |ui| {
+                    for tool in crate::tools::TOOLS.iter() {
+                        let label = if tool.kind.is_some() { tool.title.to_string() } else { format!("{} (planned)", tool.title) };
+                        if ui.add_enabled(tool.kind.is_some(), egui::Button::new(label)).clicked() {
+                            new_tool = tool.kind;
+                            ui.close();
+                        }
+                    }
+                });
                 ui.menu_button("Open Recent", |ui| {
                     if s.recent.is_empty() {
                         ui.label("Nothing yet");
@@ -213,47 +219,60 @@ impl App {
                 });
                 item(ui, "Reopen Closed Tab", "reopen");
                 ui.separator();
-                item(ui, "Save Left", "save_left");
-                item(ui, "Save Right", "save_right");
+                item(ui, "Home", "home");
                 item(ui, "Close Tab", "close_tab");
                 ui.separator();
                 item(ui, "Exit", "exit");
             });
+            ui.menu_button("File", |ui| {
+                ui.set_min_width(MENU_W);
+                item(ui, "Open Files…", "open_files");
+                item(ui, "Open Folders…", "open_folders");
+                ui.separator();
+                item(ui, "Save Left", "save_left");
+                item(ui, "Save Right", "save_right");
+                ui.separator();
+                item(ui, "Reload from Disk", "reload");
+            });
+            if kind == Some(Kind::Folder) {
+                ui.menu_button("Actions", |ui| {
+                    ui.set_min_width(MENU_W);
+                    item(ui, "Copy to Right", "copy_right");
+                    item(ui, "Copy to Left", "copy_left");
+                    ui.separator();
+                    item(ui, "Swap Sides", "swap");
+                    item(ui, "Refresh", "reload");
+                });
+            }
             ui.menu_button("Edit", |ui| {
                 ui.set_min_width(MENU_W);
                 item(ui, "Undo", "undo");
                 item(ui, "Redo", "redo");
                 ui.separator();
+                item(ui, "Copy to Right", "copy_right");
+                item(ui, "Copy to Left", "copy_left");
+                ui.separator();
+                item(ui, "Edit Text", "edit_mode");
+                item(ui, "Swap Sides", "swap");
+            });
+            ui.menu_button("Search", |ui| {
+                ui.set_min_width(MENU_W);
                 item(ui, "Find…", "find");
                 item(ui, "Find Next", "find_next");
                 item(ui, "Find Previous", "find_prev");
                 item(ui, "Go to Line…", "goto_line");
                 ui.separator();
-                item(ui, "Copy to Right", "copy_right");
-                item(ui, "Copy to Left", "copy_left");
-                ui.separator();
-                item(ui, "Swap Sides", "swap");
-                item(ui, "Edit Text", "edit_mode");
-                item(ui, "Reload from Disk", "reload");
+                item(ui, "Next Difference", "next");
+                item(ui, "Previous Difference", "prev");
             });
             ui.menu_button("View", |ui| {
                 ui.set_min_width(MENU_W);
                 check(ui, "Side Bar", s.show_sidebar, "sidebar");
                 check(ui, "Information Panel", s.show_info, "info");
                 check(ui, "Line Numbers", s.show_line_numbers, "line_numbers");
+                check(ui, "Log Pane", s.show_log, "log");
                 item(ui, "Differences Only", "diffs_only");
                 ui.separator();
-                item(ui, "Full Screen", "full_screen");
-            });
-            ui.menu_button("Go", |ui| {
-                ui.set_min_width(MENU_W);
-                item(ui, "Next Difference", "next");
-                item(ui, "Previous Difference", "prev");
-                ui.separator();
-                item(ui, "Home", "home");
-            });
-            ui.menu_button("Settings", |ui| {
-                ui.set_min_width(MENU_W);
                 ui.menu_button("Theme", |ui| {
                     if ui.radio(s.dark, "Dark").clicked() {
                         cmd.set(Some("theme_dark"));
@@ -270,12 +289,12 @@ impl App {
                     item(ui, "Reset", "text_reset");
                 });
                 ui.separator();
-                item(ui, "Comparison Defaults…", "defaults");
-                check(ui, "Check for Updates Automatically", s.check_updates, "update_auto");
+                item(ui, "Full Screen", "full_screen");
             });
-            ui.menu_button("Help", |ui| {
+            ui.menu_button("Tools", |ui| {
                 ui.set_min_width(MENU_W);
-                item(ui, "Welcome & Shortcuts", "home");
+                item(ui, "Options…", "options");
+                ui.separator();
                 ui.menu_button("Try a Sample", |ui| {
                     for (k, label, _) in KINDS {
                         if ui.button(label).clicked() {
@@ -284,11 +303,15 @@ impl App {
                         }
                     }
                 });
+                check(ui, "Check for Updates Automatically", s.check_updates, "update_auto");
+            });
+            ui.menu_button("Help", |ui| {
+                ui.set_min_width(MENU_W);
+                item(ui, "Welcome & Shortcuts", "home");
                 item(ui, "Check for Updates Now", "update_now");
                 item(ui, "About Diffwright", "about");
             });
-        });
-        if let Some(id) = cmd.get() {
+        });        if let Some(id) = cmd.get() {
             let ctx = ui.ctx().clone();
             self.run(&ctx, id);
         }
@@ -297,6 +320,9 @@ impl App {
         }
         if let Some(k) = demo {
             self.handle(Action::Demo(k));
+        }
+        if let Some(k) = new_tool {
+            self.handle(Action::New(k));
         }
     }
 
@@ -484,6 +510,17 @@ impl App {
         });
     }
 
+    /// The running log under folder comparisons: what was opened and what was done.
+    fn log_pane(&mut self, ui: &mut egui::Ui) {
+        let color = self.theme.chrome_text;
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for line in &self.log {
+                ui.label(RichText::new(line).size(12.0).color(color));
+            }
+        });
+    }
+
     fn confirm_ui(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.confirm else { return };
         let mut go = false;
@@ -523,14 +560,30 @@ impl App {
         let fill = |c: Color32, x: i8, y: i8| egui::Frame::default().fill(c).inner_margin(egui::Margin::symmetric(x, y));
         Panel::top("menu").frame(fill(t.chrome, 6, 2)).show(ui, |ui| self.menu_bar(ui));
         Panel::bottom("status").frame(fill(t.chrome, 10, 4)).show(ui, |ui| self.status_bar(ui));
+        if self.kind() == Some(Kind::Folder) && self.settings.show_log {
+            Panel::bottom("log").resizable(true).default_size(86.0).size_range(40.0..=320.0).frame(fill(t.chrome, 8, 2)).show(ui, |ui| self.log_pane(ui));
+        }
         Panel::left("rail").exact_size(chrome::RAIL_W).resizable(false).frame(fill(t.rail, 0, 0)).show_separator_line(false).show(ui, |ui| self.rail(ui));
-        if self.settings.show_sidebar {
+        if self.settings.show_sidebar && self.active != 0 {
             Panel::left("sidebar").resizable(true).default_size(240.0).size_range(180.0..=460.0).frame(fill(t.sidebar, 8, 4)).show_separator_line(false).show(ui, |ui| self.sidebar(ui));
         }
         Panel::top("tabs").frame(fill(t.chrome, 0, 0)).show_separator_line(false).show(ui, |ui| self.tab_bar(ui));
         egui::CentralPanel::default().frame(fill(t.background, 8, 4)).show(ui, |ui| self.body_ui(ui, actions));
         self.about_ui(&ctx);
-        self.settings_window(&ctx);
+        self.options_window(&ctx);
         self.confirm_ui(&ctx);
     }
+}
+
+/// A friendly line for the log when a command is run.
+fn command_name(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "copy_right" => "Copy to right",
+        "copy_left" => "Copy to left",
+        "swap" => "Swap sides",
+        "reload" => "Refresh",
+        "save_left" => "Save left",
+        "save_right" => "Save right",
+        _ => return None,
+    })
 }
