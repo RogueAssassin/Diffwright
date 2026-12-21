@@ -2,7 +2,7 @@
 //! tabs, status bar and the confirm dialog.
 
 use crate::chrome::{self, Icon};
-use crate::{util, Action, App, Cmd, Kind};
+use crate::{mods, util, Action, App, Cmd, Kind};
 use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Panel, RichText, Sense, Vec2};
 
 const MENU_W: f32 = 250.0;
@@ -147,13 +147,24 @@ impl App {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
             }
-            "theme_dark" => self.settings.dark = true,
-            "theme_light" => self.settings.dark = false,
+            "theme_dark" => {
+                self.settings.theme_mod.clear();
+                self.settings.dark = true;
+            }
+            "theme_light" => {
+                self.settings.theme_mod.clear();
+                self.settings.dark = false;
+            }
             "larger" => self.settings.font_size = (self.settings.font_size + 1.0).min(24.0),
             "smaller" => self.settings.font_size = (self.settings.font_size - 1.0).max(10.0),
             "text_reset" => self.settings.font_size = 14.0,
             "options" | "defaults" => self.show_settings = true,
             "log" => self.settings.show_log = !self.settings.show_log,
+            "mods" => {
+                self.options_page = "mods";
+                self.show_settings = true;
+            }
+            "mods_reload" => self.reload_mods(),
             "about" => self.show_about = true,
             "update_auto" => {
                 self.settings.check_updates = !self.settings.check_updates;
@@ -177,6 +188,8 @@ impl App {
         let mut open_recent = None;
         let mut demo = None;
         let mut new_tool: Option<Kind> = None;
+        let mut mod_theme: Option<String> = None;
+        let mut mod_cmd: Option<mods::CommandDef> = None;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(10.0, 4.0);
             let item = |ui: &mut egui::Ui, label: &str, id: &'static str| {
@@ -274,13 +287,24 @@ impl App {
                 item(ui, "Differences Only", "diffs_only");
                 ui.separator();
                 ui.menu_button("Theme", |ui| {
-                    if ui.radio(s.dark, "Dark").clicked() {
+                    let built_in = s.theme_mod.is_empty();
+                    if ui.radio(built_in && s.dark, "Dark").clicked() {
                         cmd.set(Some("theme_dark"));
                         ui.close();
                     }
-                    if ui.radio(!s.dark, "Light").clicked() {
+                    if ui.radio(built_in && !s.dark, "Light").clicked() {
                         cmd.set(Some("theme_light"));
                         ui.close();
+                    }
+                    let extra = mods::themes();
+                    if !extra.is_empty() {
+                        ui.separator();
+                        for th in extra {
+                            if ui.radio(s.theme_mod == th.name, &th.name).clicked() {
+                                mod_theme = Some(th.name.clone());
+                                ui.close();
+                            }
+                        }
                     }
                 });
                 ui.menu_button("Text Size", |ui| {
@@ -304,6 +328,22 @@ impl App {
                     }
                 });
                 check(ui, "Check for Updates Automatically", s.check_updates, "update_auto");
+                ui.separator();
+                ui.menu_button("Mods", |ui| {
+                    item(ui, "Manage Mods…", "mods");
+                    item(ui, "Reload Mods", "mods_reload");
+                    let cmds = if s.allow_mod_programs { mods::commands() } else { Vec::new() };
+                    if !cmds.is_empty() {
+                        ui.separator();
+                        for c in cmds {
+                            let open = kind.is_some();
+                            if ui.add_enabled(open, egui::Button::new(&c.title)).clicked() {
+                                mod_cmd = Some(c);
+                                ui.close();
+                            }
+                        }
+                    }
+                });
             });
             ui.menu_button("Help", |ui| {
                 ui.set_min_width(MENU_W);
@@ -317,6 +357,12 @@ impl App {
         }
         if let Some(r) = open_recent {
             self.handle(Action::OpenRecent(r));
+        }
+        if let Some(name) = mod_theme {
+            self.settings.theme_mod = name;
+        }
+        if let Some(c) = mod_cmd {
+            self.run_mod_command(&c);
         }
         if let Some(k) = demo {
             self.handle(Action::Demo(k));

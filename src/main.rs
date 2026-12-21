@@ -10,6 +10,7 @@ mod home;
 mod icon;
 mod imagecmp;
 mod mergecmp;
+mod mods;
 mod panels;
 mod settings;
 mod shellmenu;
@@ -149,6 +150,18 @@ impl Body {
         }
     }
 
+    /// The two paths of the comparison (the left and right panes), for mod commands.
+    pub(crate) fn paths(&self) -> Option<(String, String)> {
+        Some(match self {
+            Body::Home => return None,
+            Body::Text(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Folder(t) => (t.left.clone(), t.right.clone()),
+            Body::Hex(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Image(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Merge(t) => (t.left_path.clone(), t.right_path.clone()),
+        })
+    }
+
     /// The status bar's cells, left to right.
     pub(crate) fn status_cells(&self) -> Vec<String> {
         match self {
@@ -269,7 +282,7 @@ pub(crate) struct App {
     pub(crate) show_about: bool,
     pub(crate) quick_left: String,
     pub(crate) quick_right: String,
-    applied: Option<(bool, u32)>,
+    applied: Option<(bool, u32, Option<String>)>,
     shot: Option<ShotState>,
     show_on_start: Vec<String>,
     pub(crate) message: String,
@@ -294,6 +307,10 @@ impl App {
     fn new(cli: Cli) -> Self {
         let persist = cli.screenshot.is_none();
         let settings = if persist { Settings::load() } else { Settings::default() };
+        if persist {
+            mods::set_disabled(&settings.mods_disabled);
+            mods::reload();
+        }
         let mut app = App {
             tabs: vec![],
             active: 0,
@@ -397,6 +414,24 @@ impl App {
     }
 
     /// Adds a line to the log shown under folder comparisons.
+    pub(crate) fn reload_mods(&mut self) {
+        mods::set_disabled(&self.settings.mods_disabled);
+        mods::reload();
+        let n = mods::list().iter().filter(|m| m.3).count();
+        self.log(format!("Mods reloaded: {n} active"));
+    }
+
+    pub(crate) fn run_mod_command(&mut self, c: &mods::CommandDef) {
+        if !self.settings.allow_mod_programs {
+            return;
+        }
+        let Some((l, r)) = self.tabs.get(self.active).and_then(|t| t.body.paths()) else { return };
+        match mods::run_command(c, &l, &r) {
+            Ok(()) => self.log(format!("Mod command: {} ({})", c.title, c.program)),
+            Err(e) => self.message = e,
+        }
+    }
+
     pub(crate) fn log(&mut self, text: impl AsRef<str>) {
         let stamp = util::fmt_time(Some(std::time::SystemTime::now()));
         self.log.push(format!("{stamp} UTC  {}", text.as_ref()));
@@ -442,7 +477,17 @@ impl App {
         if lp.is_dir() && rp.is_dir() {
             self.open(Kind::Folder, l, r, true);
         } else if lp.is_file() && rp.is_file() {
-            let kind = if util::is_image(l) && util::is_image(r) {
+            let forced = match (mods::tool_for(l), mods::tool_for(r)) {
+                (Some(a), Some(b)) if a == b => Some(a),
+                _ => None,
+            };
+            let kind = if let Some(t) = forced {
+                match t.as_str() {
+                    "hex" => Kind::Hex,
+                    "image" => Kind::Image,
+                    _ => Kind::Text,
+                }
+            } else if util::is_image(l) && util::is_image(r) {
                 Kind::Image
             } else if util::looks_binary(lp) || util::looks_binary(rp) {
                 Kind::Hex
@@ -551,10 +596,17 @@ impl App {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        let key = (self.settings.dark, (self.settings.font_size * 10.0) as u32);
-        if self.applied != Some(key) {
+        let def = if self.settings.theme_mod.is_empty() { None } else { mods::theme_named(&self.settings.theme_mod) };
+        if let Some(d) = &def {
+            self.settings.dark = d.dark;
+        }
+        let key = (self.settings.dark, (self.settings.font_size * 10.0) as u32, def.as_ref().map(|d| format!("{}{:?}", d.name, d.colors)));
+        if self.applied.as_ref() != Some(&key) {
             self.applied = Some(key);
-            self.theme = Theme::new(self.settings.dark);
+            self.theme = match &def {
+                Some(d) => Theme::from_def(d),
+                None => Theme::new(self.settings.dark),
+            };
             self.theme.apply(ctx, self.settings.font_size);
         }
     }

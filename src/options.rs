@@ -4,7 +4,7 @@
 //! and the settings each one gets have somewhere to go.
 
 use crate::tools::{self, TOOLS};
-use crate::{foldercmp, App};
+use crate::{foldercmp, mods, App};
 use eframe::egui::{self, RichText};
 
 fn page_button(ui: &mut egui::Ui, current: &mut &'static str, id: &'static str, label: &str) {
@@ -25,6 +25,7 @@ impl App {
                     ui.set_width(170.0);
                     ui.set_min_height(400.0);
                     page_button(ui, &mut self.options_page, "general", "General");
+                    page_button(ui, &mut self.options_page, "mods", "Mods");
                     ui.add_space(8.0);
                     ui.label(RichText::new("Tools").size(11.5).color(self.theme.chrome_text));
                     for tool in TOOLS.iter() {
@@ -39,6 +40,69 @@ impl App {
             });
         });
         self.show_settings = open;
+    }
+
+    fn mods_page(&mut self, ui: &mut egui::Ui) {
+        let muted = self.theme.chrome_text;
+        ui.label(RichText::new("Mods").strong());
+        ui.label(
+            RichText::new("A mod is a small JSON file in the mods folder. It can map file types to a tool and a syntax colouring, add colour themes, and add menu commands.")
+                .color(muted),
+        );
+        let dir = mods::dir();
+        ui.horizontal(|ui| {
+            if ui.add_enabled(dir.is_some(), egui::Button::new("Open the mods folder")).clicked() {
+                if let Some(d) = &dir {
+                    match mods::write_example(d) {
+                        Ok(_) => mods::open_folder(d),
+                        Err(e) => self.message = format!("Could not create the mods folder: {e}"),
+                    }
+                }
+            }
+            if ui.button("Reload").clicked() {
+                self.reload_mods();
+            }
+        });
+        if let Some(d) = &dir {
+            ui.label(RichText::new(d.display().to_string()).size(11.5).color(muted));
+        }
+        ui.separator();
+        let list = mods::list();
+        if list.is_empty() {
+            ui.label("No mods yet. \"Open the mods folder\" creates it with an example mod to copy.");
+        }
+        let mut changed = false;
+        for (file, name, what, on, err) in &list {
+            ui.horizontal_wrapped(|ui| {
+                let mut v = *on;
+                if ui.add_enabled(err.is_none(), egui::Checkbox::new(&mut v, name)).changed() {
+                    let dis = &mut self.settings.mods_disabled;
+                    dis.retain(|f| f != file);
+                    if !v {
+                        dis.push(file.clone());
+                    }
+                    changed = true;
+                }
+                match err {
+                    Some(e) => ui.label(RichText::new(format!("{file}: {e}")).color(self.theme.warm)),
+                    None => ui.label(RichText::new(format!("{file} — {what}")).size(11.5).color(muted)),
+                };
+            });
+        }
+        if changed {
+            mods::set_disabled(&self.settings.mods_disabled);
+            if !mods::themes().iter().any(|t| t.name == self.settings.theme_mod) {
+                self.settings.theme_mod.clear();
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("Programs").strong());
+        ui.checkbox(&mut self.settings.allow_mod_programs, "Allow mods to start programs");
+        ui.label(
+            RichText::new("Off by default. When on, a mod's commands appear under Tools > Mods and start the program it names with the two open files. Turn this on only for mods you trust.")
+                .size(11.5)
+                .color(muted),
+        );
     }
 
     fn options_page_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -86,6 +150,7 @@ impl App {
                     self.run(ctx, "update_auto");
                 }
             }
+            "mods" => self.mods_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
                 ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");

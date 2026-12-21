@@ -60,3 +60,11 @@ for a folder). Using it, or choosing another left side, removes it again. Nothin
 * EDR (for example SentinelOne): allow by certificate or hash. A newly built, low-prevalence
   program can be held for review until it has reputation; submit the signed installer to the
   vendor, or add a certificate/hash exclusion in the management console.
+
+## Mods
+
+Diffwright reads optional JSON "mods" from `%APPDATA%\Diffwright\mods`. They are data only: file types, colour
+themes and menu commands. A mod command can start another program, so that is off by default
+(Options > Mods > "Allow mods to start programs"); the program is started directly, without a shell, with the two
+open paths as arguments. The setting is stored in `settings.json` (`allow_mod_programs`) and can be pre-set to
+`false` by deployment tooling.

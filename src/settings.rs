@@ -55,6 +55,12 @@ pub struct Settings {
     pub syntax_default: bool,
     pub show_ws_default: bool,
     pub show_home_keys: bool,
+    /// Mod files (by file name) that are switched off.
+    pub mods_disabled: Vec<String>,
+    /// Mods may add menu commands that start other programs. Off until the user turns it on.
+    pub allow_mod_programs: bool,
+    /// Name of the colour theme from a mod, or empty for the built-in Dark/Light.
+    pub theme_mod: String,
 }
 
 impl Default for Settings {
@@ -82,6 +88,9 @@ impl Default for Settings {
             syntax_default: true,
             show_ws_default: false,
             show_home_keys: true,
+            mods_disabled: Vec::new(),
+            allow_mod_programs: false,
+            theme_mod: String::new(),
         }
     }
 }

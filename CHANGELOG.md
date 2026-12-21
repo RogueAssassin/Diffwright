@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Mods: JSON files in the `mods` folder next to the settings (Tools > Mods, Options > Mods). A mod can map file
+  extensions to a tool (text, hex or picture) and a syntax colouring, add colour themes (View > Theme), and add menu
+  commands. Each mod can be switched off, and the folder can be reloaded without restarting. A broken mod is listed
+  with its error and ignored.
+* Mod commands that start another program are off until "Allow mods to start programs" is ticked. No shell is used;
+  `{left}` and `{right}` in the arguments become the two open paths.
+
 ## 1.6.0
 
 * New Home page: a Sessions tree (New, Saved, and Auto-saved grouped by Today, Yesterday, the last 6 days and older) with
