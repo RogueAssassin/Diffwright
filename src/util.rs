@@ -75,11 +75,18 @@ pub fn fmt_time(t: Option<SystemTime>) -> String {
 }
 
 pub struct Palette {
+    /// Whole-line backgrounds
     pub changed_bg: Color32,
-    pub changed_strong: Color32,
     pub left_only_bg: Color32,
     pub right_only_bg: Color32,
     pub filler_bg: Color32,
+    pub hatch: Color32,
+    /// The characters that differ inside a changed line
+    pub changed_strong: Color32,
+    /// Solid colours for the change gutter and the overview strip
+    pub changed_band: Color32,
+    pub left_band: Color32,
+    pub right_band: Color32,
     pub gutter: Color32,
     pub accent: Color32,
     pub muted: Color32,
@@ -89,31 +96,53 @@ pub struct Palette {
 pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            changed_bg: Color32::from_rgb(70, 38, 44),
-            changed_strong: Color32::from_rgb(150, 52, 64),
-            left_only_bg: Color32::from_rgb(34, 54, 78),
-            right_only_bg: Color32::from_rgb(34, 72, 62),
-            filler_bg: Color32::from_rgb(30, 31, 36),
-            gutter: Color32::from_rgb(110, 116, 130),
-            accent: Color32::from_rgb(110, 168, 254),
+            changed_bg: Color32::from_rgb(58, 48, 31),
+            left_only_bg: Color32::from_rgb(29, 49, 76),
+            right_only_bg: Color32::from_rgb(29, 62, 49),
+            filler_bg: Color32::from_rgb(33, 34, 38),
+            hatch: Color32::from_rgb(47, 49, 55),
+            changed_strong: Color32::from_rgb(128, 94, 30),
+            changed_band: Color32::from_rgb(196, 143, 48),
+            left_band: Color32::from_rgb(76, 133, 214),
+            right_band: Color32::from_rgb(64, 166, 118),
+            gutter: Color32::from_rgb(112, 116, 124),
+            accent: Color32::from_rgb(91, 155, 240),
             muted: Color32::from_rgb(140, 146, 160),
-            current_outline: Color32::from_rgb(255, 205, 90),
+            current_outline: Color32::from_rgb(235, 235, 240),
         }
     } else {
         Palette {
-            changed_bg: Color32::from_rgb(255, 228, 230),
-            changed_strong: Color32::from_rgb(246, 150, 160),
-            left_only_bg: Color32::from_rgb(220, 236, 255),
-            right_only_bg: Color32::from_rgb(214, 244, 232),
+            changed_bg: Color32::from_rgb(255, 242, 212),
+            left_only_bg: Color32::from_rgb(220, 234, 252),
+            right_only_bg: Color32::from_rgb(214, 242, 226),
             filler_bg: Color32::from_rgb(238, 239, 243),
-            gutter: Color32::from_rgb(120, 126, 140),
-            accent: Color32::from_rgb(30, 90, 200),
+            hatch: Color32::from_rgb(221, 223, 230),
+            changed_strong: Color32::from_rgb(255, 205, 100),
+            changed_band: Color32::from_rgb(222, 150, 30),
+            left_band: Color32::from_rgb(60, 120, 215),
+            right_band: Color32::from_rgb(40, 150, 95),
+            gutter: Color32::from_rgb(138, 142, 150),
+            accent: Color32::from_rgb(38, 104, 197),
             muted: Color32::from_rgb(110, 116, 130),
-            current_outline: Color32::from_rgb(210, 140, 0),
+            current_outline: Color32::from_rgb(36, 38, 43),
         }
     }
 }
 
+/// Fills `rect` with diagonal stripes: where one side has no line to match the other.
+pub fn hatch(p: &eframe::egui::Painter, rect: eframe::egui::Rect, base: Color32, line: Color32) {
+    use eframe::egui::{Stroke, pos2};
+    p.rect_filled(rect, 0.0, base);
+    let q = p.with_clip_rect(rect);
+    let step = 9.0_f32;
+    // lines of constant x + y, so stripes continue from one row into the next
+    let mut c = ((rect.left() + rect.top()) / step).ceil() * step;
+    let stroke = Stroke::new(1.0, line);
+    while c <= rect.right() + rect.bottom() {
+        q.line_segment([pos2(c - rect.bottom(), rect.bottom()), pos2(c - rect.top(), rect.top())], stroke);
+        c += step;
+    }
+}
 pub fn file_name(p: &str) -> String {
     Path::new(p)
         .file_name()

@@ -672,26 +672,22 @@ impl FolderTab {
             let font = FontId::proportional(env.font);
             let row_h = (env.font * 1.6).ceil();
             let w = ui.available_width();
-            // column layout (fractions of width)
-            let cols = [0.38, 0.09, 0.13, 0.07, 0.09, 0.13];
-            let xs: Vec<f32> = cols
-                .iter()
-                .scan(0.0f32, |acc, f| {
-                    let x = *acc;
-                    *acc += f * w;
-                    Some(x)
-                })
-                .collect();
-            // header
+            // two mirrored panes (name, size, modified) with the verdict between them
+            let center_w = 78.0;
+            let pane_w = ((w - center_w) / 2.0).floor();
+            let (name_w, size_x, time_x) = (pane_w * 0.50, pane_w * 0.50, pane_w * 0.69);
             let (hrect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
-            for (i, h) in ["Name", "Left size", "Left modified", "", "Right size", "Right modified"].iter().enumerate() {
-                ui.painter().text(
-                    Pos2::new(hrect.min.x + xs[i] + 6.0, hrect.center().y),
-                    Align2::LEFT_CENTER,
-                    h,
-                    FontId::proportional(env.font * 0.9),
-                    env.pal.muted,
-                );
+            for side in 0..2 {
+                let x0 = hrect.min.x + side as f32 * (pane_w + center_w);
+                for (dx, label) in [(0.0, if side == 0 { "Left" } else { "Right" }), (size_x, "Size"), (time_x, "Modified")] {
+                    ui.painter().text(
+                        Pos2::new(x0 + dx + 8.0, hrect.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(env.font * 0.9),
+                        env.pal.muted,
+                    );
+                }
             }
             ui.separator();
             let mut open_pair: Option<(String, String)> = None;
@@ -704,54 +700,63 @@ impl FolderTab {
                     let e = &self.entries[ei];
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::click());
                     let p = ui.painter();
-                    let bg = match e.status {
-                        Status::Same => None,
-                        Status::Different => Some(env.pal.changed_bg),
-                        Status::LeftOnly => Some(env.pal.left_only_bg),
-                        Status::RightOnly => Some(env.pal.right_only_bg),
+                    let lrect = Rect::from_min_size(rect.min, Vec2::new(pane_w, row_h));
+                    let crect = Rect::from_min_size(Pos2::new(lrect.right(), rect.top()), Vec2::new(center_w, row_h));
+                    let rrect = Rect::from_min_size(Pos2::new(crect.right(), rect.top()), Vec2::new(pane_w, row_h));
+                    let (band, lbg, rbg) = match e.status {
+                        Status::Same => (env.pal.muted, None, None),
+                        Status::Different => (env.pal.changed_band, Some(env.pal.changed_bg), Some(env.pal.changed_bg)),
+                        Status::LeftOnly => (env.pal.left_band, Some(env.pal.left_only_bg), None),
+                        Status::RightOnly => (env.pal.right_band, None, Some(env.pal.right_only_bg)),
                     };
-                    if self.selected == Some(ei) {
-                        p.rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
-                    } else if let Some(c) = bg {
-                        p.rect_filled(rect, 0.0, c);
-                    } else if resp.hovered() {
-                        p.rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    let selected = self.selected == Some(ei);
+                    for (side, fill, has) in [(lrect, lbg, e.l.is_some()), (rrect, rbg, e.r.is_some())] {
+                        if selected {
+                            p.rect_filled(side, 0.0, ui.visuals().selection.bg_fill);
+                        } else if !has {
+                            util::hatch(p, side, env.pal.filler_bg, env.pal.hatch);
+                        } else if let Some(c) = fill {
+                            p.rect_filled(side, 0.0, c);
+                        } else if resp.hovered() {
+                            p.rect_filled(side, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                        }
+                    }
+                    if e.status != Status::Same {
+                        p.rect_filled(crect, 0.0, band.gamma_multiply(if selected { 0.45 } else { 0.22 }));
+                        p.rect_filled(Rect::from_min_size(crect.min, Vec2::new(3.0, row_h)), 0.0, band);
+                        p.rect_filled(Rect::from_min_size(Pos2::new(crect.right() - 3.0, crect.top()), Vec2::new(3.0, row_h)), 0.0, band);
+                    }
+                    if selected {
+                        let s = egui::Stroke::new(1.5, env.pal.current_outline);
+                        p.line_segment([rect.left_top(), rect.right_top()], s);
+                        p.line_segment([rect.left_bottom(), rect.right_bottom()], s);
                     }
                     let tc = ui.visuals().text_color();
-                    let indent = e.depth as f32 * 16.0;
-                    let mut label = String::new();
-                    if e.is_dir {
-                        label.push_str(if self.collapsed.contains(&e.rel) { "▸ " } else { "▾ " });
-                    } else {
-                        label.push_str("  ");
-                    }
-                    label.push_str(&e.name);
-                    if e.is_dir {
-                        label.push('/');
-                    }
                     let text_y = rect.center().y;
-                    let clip = Rect::from_min_max(
-                        Pos2::new(rect.min.x + xs[0], rect.min.y),
-                        Pos2::new(rect.min.x + xs[1] - 4.0, rect.max.y),
-                    );
-                    p.with_clip_rect(clip).text(
-                        Pos2::new(rect.min.x + xs[0] + 6.0 + indent, text_y),
-                        Align2::LEFT_CENTER,
-                        label,
-                        font.clone(),
-                        tc,
-                    );
-                    let size_txt = |m: &Option<crate::foldercmp::Meta>| match m {
+                    let size_txt = |m: &Option<Meta>| match m {
                         Some(m) if !e.is_dir => util::human_size(m.size),
                         _ => String::new(),
                     };
-                    let time_txt = |m: &Option<crate::foldercmp::Meta>| match m {
+                    let time_txt = |m: &Option<Meta>| match m {
                         Some(m) => util::fmt_time(m.mtime),
                         None => String::new(),
                     };
                     let sf = FontId::proportional(env.font * 0.92);
-                    for (col, txt) in [(1, size_txt(&e.l)), (2, time_txt(&e.l)), (4, size_txt(&e.r)), (5, time_txt(&e.r))] {
-                        p.text(Pos2::new(rect.min.x + xs[col] + 6.0, text_y), Align2::LEFT_CENTER, txt, sf.clone(), env.pal.muted);
+                    let indent = e.depth as f32 * 16.0;
+                    let arrow = if !e.is_dir { "  " } else if self.collapsed.contains(&e.rel) { "▸ " } else { "▾ " };
+                    for (side, meta) in [(0usize, &e.l), (1, &e.r)] {
+                        let Some(m) = meta else { continue };
+                        let x0 = rect.min.x + side as f32 * (pane_w + center_w);
+                        let clip = Rect::from_min_size(Pos2::new(x0, rect.min.y), Vec2::new(name_w, row_h));
+                        let label = format!("{arrow}{}{}", e.name, if e.is_dir { "/" } else { "" });
+                        p.with_clip_rect(clip).text(Pos2::new(x0 + 8.0 + indent, text_y), Align2::LEFT_CENTER, label, font.clone(), tc);
+                        let _ = m;
+                    }
+                    for (x, txt) in [(0.0, size_txt(&e.l)), (pane_w + center_w, size_txt(&e.r))] {
+                        p.text(Pos2::new(rect.min.x + x + size_x + 8.0, text_y), Align2::LEFT_CENTER, txt, sf.clone(), env.pal.muted);
+                    }
+                    for (x, txt) in [(0.0, time_txt(&e.l)), (pane_w + center_w, time_txt(&e.r))] {
+                        p.text(Pos2::new(rect.min.x + x + time_x + 8.0, text_y), Align2::LEFT_CENTER, txt, sf.clone(), env.pal.muted);
                     }
                     let sym = match e.status {
                         Status::Same => "=",
@@ -760,17 +765,10 @@ impl FolderTab {
                             Some(false) => "newer ▶",
                             None => "≠",
                         },
-                        Status::LeftOnly => "◀ only",
-                        Status::RightOnly => "only ▶",
+                        Status::LeftOnly => "left only",
+                        Status::RightOnly => "right only",
                     };
-                    p.text(
-                        Pos2::new(rect.min.x + xs[3] + 4.0, text_y),
-                        Align2::LEFT_CENTER,
-                        sym,
-                        FontId::proportional(env.font * 0.85),
-                        env.pal.accent,
-                    );
-                    if resp.clicked() {
+                    p.text(crect.center(), Align2::CENTER_CENTER, sym, FontId::proportional(env.font * 0.82), if e.status == Status::Same { env.pal.muted } else { tc });                    if resp.clicked() {
                         select = Some(ei);
                     }
                     if resp.double_clicked() {

@@ -37,6 +37,8 @@ pub struct TextTab {
     /// A reload was asked for once while there are unsaved changes.
     reload_armed: bool,
     pending: Vec<Cmd>,
+    /// How far both panes are scrolled to the right, in points.
+    hscroll: f32,
 }
 
 impl TextTab {
@@ -66,6 +68,7 @@ impl TextTab {
             lossy: [false; 2],
             reload_armed: false,
             pending: Vec::new(),
+            hscroll: 0.0,
         };
         t.reload_both();
         t
@@ -404,9 +407,9 @@ impl TextTab {
                     let y0 = rect.top() + rect.height() * h.start as f32 / total;
                     let y1 = (rect.top() + rect.height() * h.end as f32 / total).max(y0 + 3.0);
                     let col = match self.rows[h.start].kind {
-                        RowKind::LeftOnly => env.pal.left_only_bg.gamma_multiply(2.2),
-                        RowKind::RightOnly => env.pal.right_only_bg.gamma_multiply(2.2),
-                        _ => env.pal.changed_strong,
+                        RowKind::LeftOnly => env.pal.left_band,
+                        RowKind::RightOnly => env.pal.right_band,
+                        _ => env.pal.changed_band,
                     };
                     let r = Rect::from_min_max(Pos2::new(rect.left() + 2.0, y0), Pos2::new(rect.right() - 2.0, y1));
                     p.rect_filled(r, 1.0, col);
@@ -458,28 +461,43 @@ impl TextTab {
         }
     }
 
+    /// Both files side by side on aligned rows, with a gutter between them that shows each
+    /// difference as a band and lets you copy it either way.
     fn diff_view(&mut self, ui: &mut egui::Ui, env: &Env) {
         let font = FontId::monospace(env.font);
         let cw = ui.painter().layout_no_wrap("M".into(), font.clone(), Color32::WHITE).size().x;
-        let row_h = (env.font * 1.35).ceil();
+        let row_h = (env.font * 1.45).ceil();
         let view = self.view_indices();
-        let num_w = if env.line_numbers { cw * 5.0 + 8.0 } else { 6.0 };
-        let avail = ui.available_width();
-        let gutter = 10.0;
-        let text_w = (self.max_chars as f32 * cw + 24.0).max((avail - gutter) / 2.0 - num_w);
-        let pane_w = num_w + text_w;
-        let total_w = pane_w * 2.0 + gutter;
+        let pal = &env.pal;
+        let gutter_w = 50.0;
+        let num_w = if env.line_numbers { cw * 5.0 + 16.0 } else { 10.0 };
+        let total_w = ui.available_width();
+        let pane_w = ((total_w - gutter_w) / 2.0).floor().max(120.0);
+        let text_w = pane_w - num_w;
+        let max_scroll = (self.max_chars as f32 * cw + 24.0 - text_w).max(0.0);
+        self.hscroll = self.hscroll.clamp(0.0, max_scroll);
 
-        let mut area = ScrollArea::both().auto_shrink(false);
+        // sideways scrolling: shift + wheel, or a trackpad swipe, over the panes
+        let over = ui.rect_contains_pointer(ui.available_rect_before_wrap());
+        if over {
+            let (d, shift) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.shift));
+            let dx = if d.x != 0.0 { d.x } else if shift { d.y } else { 0.0 };
+            self.hscroll = (self.hscroll - dx).clamp(0.0, max_scroll);
+        }
+
+        let mut area = ScrollArea::vertical().auto_shrink(false);
+        if max_scroll > 0.0 {
+            area = area.max_height((ui.available_height() - 24.0).max(60.0));
+        }
         if let Some(r) = self.scroll_to.take() {
             let pos = view.iter().position(|&v| v >= r).unwrap_or(0);
             area = area.vertical_scroll_offset((pos as f32 * row_h - row_h * 3.0).max(0.0));
         }
-        let pal = &env.pal;
         let cur_range = self.hunks.get(self.cur).cloned();
         let mut clicked_row: Option<usize> = None;
+        let mut copy_req: Option<(usize, bool)> = None;
+        let hscroll = self.hscroll;
         area.show_rows(ui, row_h, view.len(), |ui, range| {
-            ui.set_min_width(total_w);
             for vi in range {
                 let ri = view[vi];
                 let row = self.rows[ri];
@@ -489,57 +507,102 @@ impl TextTab {
                 }
                 let p = ui.painter();
                 let lrect = Rect::from_min_size(rect.min, Vec2::new(pane_w, row_h));
-                let rrect = Rect::from_min_size(Pos2::new(rect.min.x + pane_w + gutter, rect.min.y), Vec2::new(pane_w, row_h));
+                let grect = Rect::from_min_size(Pos2::new(lrect.right(), rect.top()), Vec2::new(gutter_w, row_h));
+                let rrect = Rect::from_min_size(Pos2::new(grect.right(), rect.top()), Vec2::new(pane_w, row_h));
+
+                // which difference this row belongs to
+                let hi = self.hunks.partition_point(|h| h.end <= ri);
+                let hunk = self.hunks.get(hi).filter(|h| h.start <= ri);
+                let in_cur = hunk.is_some() && cur_range.as_ref() == hunk;
+
+                // backgrounds; a side with no line here gets stripes
                 let (lbg, rbg) = match row.kind {
                     RowKind::Same => (None, None),
                     RowKind::Unimportant => (Some(pal.filler_bg), Some(pal.filler_bg)),
                     RowKind::Changed => (Some(pal.changed_bg), Some(pal.changed_bg)),
-                    RowKind::LeftOnly => (Some(pal.left_only_bg), Some(pal.filler_bg)),
-                    RowKind::RightOnly => (Some(pal.filler_bg), Some(pal.right_only_bg)),
+                    RowKind::LeftOnly => (Some(pal.left_only_bg), None),
+                    RowKind::RightOnly => (None, Some(pal.right_only_bg)),
                 };
-                if let Some(c) = lbg {
-                    p.rect_filled(lrect, 0.0, c);
+                for (side, fill, has) in [(lrect, lbg, row.left.is_some()), (rrect, rbg, row.right.is_some())] {
+                    if !has {
+                        util::hatch(p, side, pal.filler_bg, pal.hatch);
+                    } else if let Some(c) = fill {
+                        p.rect_filled(side, 0.0, c);
+                    }
                 }
-                if let Some(c) = rbg {
-                    p.rect_filled(rrect, 0.0, c);
+
+                // the change gutter: a band joining the two sides
+                if let Some(h) = hunk {
+                    let band = match self.rows[h.start].kind {
+                        RowKind::LeftOnly => pal.left_band,
+                        RowKind::RightOnly => pal.right_band,
+                        _ => pal.changed_band,
+                    };
+                    p.rect_filled(grect, 0.0, band.gamma_multiply(if in_cur { 0.42 } else { 0.22 }));
+                    p.rect_filled(Rect::from_min_size(grect.min, Vec2::new(3.0, row_h)), 0.0, band);
+                    p.rect_filled(Rect::from_min_size(Pos2::new(grect.right() - 3.0, grect.top()), Vec2::new(3.0, row_h)), 0.0, band);
+                    // the current difference is framed across both panes
+                    if in_cur {
+                        let s = Stroke::new(1.5, pal.current_outline);
+                        if ri == h.start {
+                            p.line_segment([rect.left_top(), rect.right_top()], s);
+                        }
+                        if ri + 1 == h.end {
+                            p.line_segment([rect.left_bottom(), rect.right_bottom()], s);
+                        }
+                    }
+                    // copy arrows, on the first row of the difference
+                    if ri == h.start {
+                        for (to_right, x) in [(true, grect.left() + 5.0), (false, grect.right() - 5.0 - 20.0)] {
+                            let b = Rect::from_min_size(Pos2::new(x, grect.top() + 2.0), Vec2::new(20.0, row_h - 4.0));
+                            let r = ui.interact(b, ui.scope_id().with(("copy", hi, to_right)), Sense::click());
+                            let fill = if r.hovered() { band } else { band.gamma_multiply(0.75) };
+                            p.rect_filled(b, 4.0, fill);
+                            let c = b.center();
+                            let d = if to_right { 1.0 } else { -1.0 };
+                            p.add(egui::Shape::convex_polygon(
+                                vec![Pos2::new(c.x - 3.0 * d, c.y - 4.0), Pos2::new(c.x + 3.5 * d, c.y), Pos2::new(c.x - 3.0 * d, c.y + 4.0)],
+                                Color32::WHITE,
+                                Stroke::NONE,
+                            ));
+                            let r = r.on_hover_text(if to_right { "Copy this difference to the right" } else { "Copy this difference to the left" });
+                            if r.clicked() {
+                                copy_req = Some((hi, to_right));
+                            }
+                        }
+                    }
                 }
-                let in_cur = cur_range.as_ref().is_some_and(|h| h.contains(&ri));
-                if in_cur {
-                    let r = Rect::from_min_max(lrect.min, rrect.max);
-                    p.rect_filled(Rect::from_min_size(Pos2::new(r.min.x, r.min.y), Vec2::new(3.0, row_h)), 0.0, pal.current_outline);
-                }
-                // inline highlights for changed rows
-                let (la, ra) = if row.kind == RowKind::Changed {
+
+                // line numbers, with a thin marker beside changed lines
+                let inline = if row.kind == RowKind::Changed {
                     diff::inline_diff(&self.ll[row.left.unwrap()], &self.rl[row.right.unwrap()])
                 } else {
                     (vec![], vec![])
                 };
                 let text_color = ui.visuals().text_color();
-                for (side_rect, idx, lines, ranges, is_left) in [
-                    (lrect, row.left, &self.ll, la, true),
-                    (rrect, row.right, &self.rl, ra, false),
+                for (side, idx, lines, ranges, marker) in [
+                    (lrect, row.left, &self.ll, inline.0, pal.left_band),
+                    (rrect, row.right, &self.rl, inline.1, pal.right_band),
                 ] {
                     let Some(i) = idx else { continue };
-                    if env.line_numbers {
-                        p.text(
-                            Pos2::new(side_rect.min.x + num_w - 6.0, side_rect.center().y),
-                            Align2::RIGHT_CENTER,
-                            (i + 1).to_string(),
-                            FontId::monospace(env.font * 0.85),
-                            pal.gutter,
-                        );
+                    if hunk.is_some() && row.kind != RowKind::Same && row.kind != RowKind::Unimportant {
+                        let m = if row.kind == RowKind::Changed { pal.changed_band } else { marker };
+                        p.rect_filled(Rect::from_min_size(side.min, Vec2::new(3.0, row_h)), 0.0, m);
                     }
-                    let _ = is_left;
-                    let text = lines[i].replace('\t', "    ");
-                    let pos = Pos2::new(side_rect.min.x + num_w, side_rect.min.y + (row_h - env.font * 1.2) / 2.0);
+                    if env.line_numbers {
+                        p.text(Pos2::new(side.min.x + num_w - 8.0, side.center().y), Align2::RIGHT_CENTER, (i + 1).to_string(), FontId::monospace(env.font * 0.85), pal.gutter);
+                    }
+                    let clip = Rect::from_min_max(Pos2::new(side.min.x + num_w, side.min.y), side.max);
+                    let pt = p.with_clip_rect(clip);
+                    let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.2) / 2.0);
+                    let color = if row.kind == RowKind::Unimportant { pal.muted } else { text_color };
                     if ranges.is_empty() {
-                        let g = p.layout_no_wrap(text, font.clone(), text_color);
-                        p.galley(pos, g, text_color);
+                        let g = p.layout_no_wrap(lines[i].replace('\t', "    "), font.clone(), color);
+                        pt.galley(pos, g, color);
                     } else {
                         let mut job = LayoutJob::default();
                         job.wrap.max_width = f32::INFINITY;
-                        let orig = &lines[i];
-                        for (ci, ch) in orig.chars().enumerate() {
+                        for (ci, ch) in lines[i].chars().enumerate() {
                             let hot = ranges.iter().any(|r| r.contains(&ci));
                             let mut buf = [0u8; 4];
                             let s: &str = if ch == '\t' { "    " } else { ch.encode_utf8(&mut buf) };
@@ -548,19 +611,26 @@ impl TextTab {
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font.clone(),
-                                    color: text_color,
+                                    color,
                                     background: if hot { pal.changed_strong } else { Color32::TRANSPARENT },
                                     ..Default::default()
                                 },
                             );
                         }
                         let g = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().galley(pos, g, text_color);
+                        pt.galley(pos, g, color);
                     }
                 }
             }
         });
-        if let Some(r) = clicked_row {
+        if max_scroll > 0.0 {
+            ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
+            ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
+        }
+        if let Some((h, to_right)) = copy_req {
+            self.cur = h;
+            self.copy_hunk(to_right);
+        } else if let Some(r) = clicked_row {
             if let Some(i) = self.hunks.iter().position(|h| h.contains(&r)) {
                 self.cur = i;
             }

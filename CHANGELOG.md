@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Text compare shows both files side by side on aligned rows. A centre gutter joins each difference
+  with a coloured band and arrows that copy it either way; lines missing on one side are hatched, and
+  changed characters are highlighted inside changed lines. Shift + wheel (or a swipe) scrolls both sides.
+* Folder compare now shows two mirrored panes (name, size, modified) with the verdict in the middle.
+
 ## 1.0.0
 
 * First release: text, folder, hex and picture comparison, and three-way merge.
