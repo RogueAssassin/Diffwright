@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 * Text compare: Home and Sessions buttons (save the comparison under a name, reopen saved or recent ones); a wider
   overview map with left and right lanes, a box showing what is on screen, and click or drag to scroll; the status
