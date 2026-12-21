@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 * Find (Ctrl+F, F3, Shift+F3) searches both files and marks every match; Go to Line (Ctrl+G) jumps to a line number in
   either file. Both open as a bar under the paths and switch the view back to All if the line was hidden.
