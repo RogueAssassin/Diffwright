@@ -31,13 +31,18 @@ The installer needs administrator rights once, to install to Program Files; the 
 |---|---|---|
 | Files and folders the user chooses | where the user points | read to compare; written only by Save, Copy or Delete, which the user starts (Delete asks first) |
 | Settings and recent comparisons | `%APPDATA%\Diffwright\settings.json` (macOS `~/Library/Application Support/Diffwright`, Linux `~/.config/diffwright`) | on exit |
+| The left side picked in Explorer | `%APPDATA%\Diffwright\left-selection.txt` | when "Select Left Side for Diffwright" is used; deleted when the comparison starts |
 | Sample data for Help > Try a Sample | `%TEMP%\diffwright-sample` | only when that menu item is used |
 
 ## Registry
 
-The installer writes the usual uninstall entry and the right-click entries
-`Software\Classes\*\shell\Diffwright` and `Software\Classes\Directory\shell\Diffwright`
-("Open with Diffwright"). The uninstaller removes them. The program itself writes none.
+The installer writes the usual uninstall entry and the right-click entries under `Software\Classes\*\shell` and
+`Software\Classes\Directory\shell`: "Open with Diffwright" (`Diffwright`) and "Select Left Side for Diffwright"
+(`DiffwrightSelectLeft`). The uninstaller removes them.
+
+The program writes one more, for the current user only: choosing "Select Left Side" runs `diffwright --select-left`,
+which adds "Compare with <name>" (`HKCU\Software\Classes\*\shell\DiffwrightCompareWith`, or the `Directory` equivalent
+for a folder). Using it, or choosing another left side, removes it again. Nothing else is written outside the settings folder.
 
 ## Identity
 

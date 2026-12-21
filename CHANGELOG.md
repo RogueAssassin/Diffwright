@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* The text compare looks and works like the familiar two-pane compare tools: a toolbar with All / Diffs / Same, Context,
+  Minor, Rules, copy, next/previous, swap, reload and edit; a date, size, encoding and line-end row under each path; red
+  rows for differences and blue for ignorable ones; an amber copy arrow in each pane's margin at every difference; an
+  overview strip down the left edge; the selected line pair in full under the panes; and the section count and load time
+  in the status bar.
+* Explorer right-click menu: "Select Left Side for Diffwright", then "Compare with <name>" on the other file or folder.
+
 ## 1.2.0
 
 * Optional update check. Settings > Check for Updates Automatically (off by default) asks GitHub for the latest

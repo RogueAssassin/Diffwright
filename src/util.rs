@@ -80,6 +80,10 @@ pub struct Palette {
     pub left_only_bg: Color32,
     pub right_only_bg: Color32,
     pub filler_bg: Color32,
+    /// Lines that differ only in ways the rules call unimportant
+    pub minor_bg: Color32,
+    /// The copy arrows in the margins
+    pub arrow: Color32,
     pub hatch: Color32,
     /// The characters that differ inside a changed line
     pub changed_strong: Color32,
@@ -96,13 +100,15 @@ pub struct Palette {
 pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            changed_bg: Color32::from_rgb(58, 48, 31),
+            changed_bg: Color32::from_rgb(70, 27, 30),
             left_only_bg: Color32::from_rgb(29, 49, 76),
             right_only_bg: Color32::from_rgb(29, 62, 49),
             filler_bg: Color32::from_rgb(33, 34, 38),
+            minor_bg: Color32::from_rgb(28, 38, 86),
+            arrow: Color32::from_rgb(240, 196, 52),
             hatch: Color32::from_rgb(47, 49, 55),
-            changed_strong: Color32::from_rgb(128, 94, 30),
-            changed_band: Color32::from_rgb(196, 143, 48),
+            changed_strong: Color32::from_rgb(156, 46, 50),
+            changed_band: Color32::from_rgb(208, 76, 76),
             left_band: Color32::from_rgb(76, 133, 214),
             right_band: Color32::from_rgb(64, 166, 118),
             gutter: Color32::from_rgb(112, 116, 124),
@@ -112,13 +118,15 @@ pub fn palette(dark: bool) -> Palette {
         }
     } else {
         Palette {
-            changed_bg: Color32::from_rgb(255, 242, 212),
+            changed_bg: Color32::from_rgb(255, 224, 224),
             left_only_bg: Color32::from_rgb(220, 234, 252),
             right_only_bg: Color32::from_rgb(214, 242, 226),
             filler_bg: Color32::from_rgb(238, 239, 243),
+            minor_bg: Color32::from_rgb(216, 224, 252),
+            arrow: Color32::from_rgb(206, 138, 8),
             hatch: Color32::from_rgb(221, 223, 230),
-            changed_strong: Color32::from_rgb(255, 205, 100),
-            changed_band: Color32::from_rgb(222, 150, 30),
+            changed_strong: Color32::from_rgb(255, 160, 160),
+            changed_band: Color32::from_rgb(210, 62, 62),
             left_band: Color32::from_rgb(60, 120, 215),
             right_band: Color32::from_rgb(40, 150, 95),
             gutter: Color32::from_rgb(138, 142, 150),

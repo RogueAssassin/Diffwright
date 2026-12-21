@@ -12,6 +12,7 @@ mod imagecmp;
 mod mergecmp;
 mod panels;
 mod settings;
+mod shellmenu;
 mod textcmp;
 mod update;
 mod theme;
@@ -192,6 +193,19 @@ fn parse_args() -> Cli {
             "--screenshot" => cli.screenshot = it.next(),
             "--demo" => cli.demo = it.next().and_then(|s| Kind::from_key(&s)),
             "--show" => cli.show.extend(it.next()),
+            // Explorer right-click menu: remember a left side, then compare the clicked item with it
+            "--select-left" => {
+                if let Some(p) = it.next() {
+                    shellmenu::select_left(&p);
+                }
+                std::process::exit(0);
+            }
+            "--compare-left" => {
+                if let Some(right) = it.next() {
+                    cli.positional.extend(shellmenu::take_left());
+                    cli.positional.push(right);
+                }
+            }
             // used when making installers: --export-icon icon.png 256
             "--export-icon" => {
                 let (Some(p), size) = (it.next(), it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(256)) else {

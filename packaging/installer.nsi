@@ -546,6 +546,13 @@ Section Install
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}" "" "Open with ${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%V$\""
+  ; Diffwright change: pick a left side here; "Compare with <name>" then appears for the current user (see src/shellmenu.rs)
+  WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft" "" "Select Left Side for ${PRODUCTNAME}"
+  WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --select-left $\"%1$\""
+  WriteRegStr SHCTX "Software\Classes\Directory\shell\${PRODUCTNAME}SelectLeft" "" "Select Left Side for ${PRODUCTNAME}"
+  WriteRegStr SHCTX "Software\Classes\Directory\shell\${PRODUCTNAME}SelectLeft" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr SHCTX "Software\Classes\Directory\shell\${PRODUCTNAME}SelectLeft\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --select-left $\"%1$\""
 
   ; Create start menu shortcut (GUI)
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
@@ -644,6 +651,11 @@ Section Uninstall
   DeleteRegKey SHCTX "Software\Classes\*\shell\${PRODUCTNAME}"
   DeleteRegKey SHCTX "Software\Classes\Directory\shell\${PRODUCTNAME}"
   DeleteRegKey SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}"
+  DeleteRegKey SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft"
+  DeleteRegKey SHCTX "Software\Classes\Directory\shell\${PRODUCTNAME}SelectLeft"
+  ; the "Compare with" entries are per user and removed by the program as soon as they are used
+  DeleteRegKey HKCU "Software\Classes\*\shell\DiffwrightCompareWith"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\DiffwrightCompareWith"
 
   ; Remove registry information for add/remove programs
   !if "${INSTALLMODE}" == "both"

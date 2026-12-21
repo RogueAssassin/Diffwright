@@ -28,7 +28,7 @@ A free, open-source file and folder comparison tool, written in Rust. No account
 | **3-way merge** | Two edits of one original, each conflict resolved with a click |
 
 Also: Graphite dark and light themes, tabs, an information panel for the current comparison,
-drag-and-drop, recent comparisons, and **Open with Diffwright** in the Explorer right-click menu.
+drag-and-drop, recent comparisons, and an Explorer right-click menu with **Open with Diffwright** and **Select Left Side**, then **Compare with <name>** on the other item.
 It shares its look and menus with [Linewright](https://github.com/RogueAssassin/Linewright).
 
 Diffwright is an independent project and is not affiliated with any other compare product.

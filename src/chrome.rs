@@ -41,6 +41,25 @@ pub fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, color: Color32) -> egu
     resp
 }
 
+/// A toolbar button: a symbol above a short label. `active` marks a mode that is switched on.
+pub fn tool_button(ui: &mut egui::Ui, icon: &str, label: &str, active: bool, enabled: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(54.0, 46.0), Sense::click());
+    let v = ui.visuals();
+    let fill = if active {
+        v.selection.bg_fill.gamma_multiply(0.7)
+    } else if resp.hovered() && enabled {
+        v.widgets.hovered.weak_bg_fill
+    } else {
+        Color32::TRANSPARENT
+    };
+    let color = if enabled { v.text_color() } else { v.weak_text_color() };
+    let p = ui.painter();
+    p.rect_filled(rect, 4.0, fill);
+    p.text(Pos2::new(rect.center().x, rect.top() + 15.0), Align2::CENTER_CENTER, icon, FontId::proportional(18.0), color);
+    p.text(Pos2::new(rect.center().x, rect.bottom() - 10.0), Align2::CENTER_CENTER, label, FontId::proportional(11.0), color);
+    if enabled { resp } else { resp.on_hover_cursor(egui::CursorIcon::NotAllowed) }
+}
+
 /// One line with a badge: an open comparison, or a way to start one.
 pub fn row(ui: &mut egui::Ui, t: &Theme, kind: Option<Kind>, name: &str, selected: bool, unsaved: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
