@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0
 
 * Mods: JSON files in the `mods` folder next to the settings (Tools > Mods, Options > Mods). A mod can map file
   extensions to a tool (text, hex or picture) and a syntax colouring, add colour themes (View > Theme), and add menu
