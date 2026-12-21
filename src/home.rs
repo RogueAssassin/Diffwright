@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn session_labels_use_file_names() {
         let r = |l: &str, rt: &str| Recent { left: l.into(), right: rt.into(), ..Default::default() };
-        assert_eq!(label_for(&r(r"C:\a\Skin.cs", r"D:\b\Skin.cs")), "Skin.cs");
+        assert_eq!(label_for(&r("/a/Skin.cs", "/b/Skin.cs")), "Skin.cs");
         assert_eq!(label_for(&r("a.txt", "b.txt")), "a.txt ↔ b.txt");
         assert_eq!(label_for(&r("a.txt", "")), "a.txt");
     }
