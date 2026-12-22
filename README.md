@@ -26,6 +26,7 @@ A free, open-source file and folder comparison tool, written in Rust. No account
 | **Hex** | The exact bytes that differ in any file |
 | **Pictures** | Side by side, difference map, ghost overlay, tolerance |
 | **3-way merge** | Two edits of one original, each conflict resolved with a click |
+| **Tables** | CSV, TSV and other delimited files cell by cell; columns matched by header, rows by key column or line-up; trim, case and number rules |
 
 Also: Graphite dark and light themes, tabs, an information panel for the current comparison,
 drag-and-drop, recent comparisons, and an Explorer right-click menu with **Open with Diffwright** and **Select Left Side**, then **Compare with <name>** on the other item.

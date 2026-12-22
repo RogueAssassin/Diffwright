@@ -61,6 +61,9 @@ pub struct Settings {
     pub allow_mod_programs: bool,
     /// Name of the colour theme from a mod, or empty for the built-in Dark/Light.
     pub theme_mod: String,
+    pub table: crate::table::TableOpts,
+    /// .csv, .tsv and similar files open in Table Compare instead of Text Compare.
+    pub table_for_csv: bool,
 }
 
 impl Default for Settings {
@@ -91,6 +94,8 @@ impl Default for Settings {
             mods_disabled: Vec::new(),
             allow_mod_programs: false,
             theme_mod: String::new(),
+            table: Default::default(),
+            table_for_csv: true,
         }
     }
 }

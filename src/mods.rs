@@ -34,7 +34,7 @@ pub struct ModFile {
 #[serde(default)]
 pub struct FileType {
     pub extensions: Vec<String>,
-    /// "text", "hex" or "image"
+    /// "text", "hex", "image" or "table"
     pub tool: Option<String>,
     /// "rust", "c-like", "python", "script", "json" or "plain"
     pub syntax: Option<String>,
@@ -184,7 +184,7 @@ pub fn syntax_for(path: &str) -> Option<Lang> {
 
 /// The tool a mod picks for this file: "text", "hex" or "image".
 pub fn tool_for(path: &str) -> Option<String> {
-    find_type(path).into_iter().find_map(|f| f.tool.filter(|t| matches!(t.as_str(), "text" | "hex" | "image")))
+    find_type(path).into_iter().find_map(|f| f.tool.filter(|t| matches!(t.as_str(), "text" | "hex" | "image" | "table")))
 }
 
 pub fn themes() -> Vec<ThemeDef> {

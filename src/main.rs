@@ -15,6 +15,8 @@ mod panels;
 mod settings;
 mod shellmenu;
 mod syntax;
+mod table;
+mod tablecmp;
 mod textcmp;
 mod options;
 mod tools;
@@ -39,6 +41,7 @@ pub enum Kind {
     Hex,
     Image,
     Merge,
+    Table,
 }
 
 impl Kind {
@@ -49,6 +52,7 @@ impl Kind {
             Kind::Hex => "hex",
             Kind::Image => "image",
             Kind::Merge => "merge",
+            Kind::Table => "table",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -58,6 +62,7 @@ impl Kind {
             "hex" => Kind::Hex,
             "image" => Kind::Image,
             "merge" => Kind::Merge,
+            "table" => Kind::Table,
             _ => return None,
         })
     }
@@ -121,6 +126,7 @@ pub(crate) enum Body {
     Hex(Box<hexcmp::HexTab>),
     Image(Box<imagecmp::ImageTab>),
     Merge(Box<mergecmp::MergeTab>),
+    Table(Box<tablecmp::TableTab>),
 }
 
 impl Body {
@@ -132,6 +138,7 @@ impl Body {
             Body::Hex(_) => Kind::Hex,
             Body::Image(_) => Kind::Image,
             Body::Merge(_) => Kind::Merge,
+            Body::Table(_) => Kind::Table,
         })
     }
 
@@ -147,6 +154,7 @@ impl Body {
             Body::Hex(t) => t.info(),
             Body::Image(t) => t.info(),
             Body::Merge(t) => t.info(),
+            Body::Table(t) => t.info(),
         }
     }
 
@@ -159,6 +167,7 @@ impl Body {
             Body::Hex(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Image(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Merge(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Table(t) => (t.left_path.clone(), t.right_path.clone()),
         })
     }
 
@@ -178,6 +187,7 @@ impl Body {
             Body::Hex(t) => t.status_line(),
             Body::Image(t) => t.status_line(),
             Body::Merge(t) => t.status_line(),
+            Body::Table(t) => t.status_line(),
         }
     }
 
@@ -190,6 +200,7 @@ impl Body {
             Body::Hex(t) => (&t.left_path, &t.right_path, None),
             Body::Image(t) => (&t.left_path, &t.right_path, None),
             Body::Merge(t) => (&t.left_path, &t.right_path, Some(&t.base_path)),
+            Body::Table(t) => (&t.left_path, &t.right_path, None),
         };
         (!left.is_empty() || !right.is_empty()).then(|| Recent {
             kind: self.kind().map(Kind::key).unwrap_or_default().into(),
@@ -215,6 +226,7 @@ impl Tab {
             Body::Hex(t) => t.title(),
             Body::Image(t) => t.title(),
             Body::Merge(t) => t.title(),
+            Body::Table(t) => t.title(),
         }
     }
 }
@@ -463,6 +475,7 @@ impl App {
             Kind::Hex => Body::Hex(Box::new(hexcmp::HexTab::new(l, r))),
             Kind::Image => Body::Image(Box::new(imagecmp::ImageTab::new(l, r))),
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
+            Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
         if record && (!l.is_empty() || !r.is_empty()) {
@@ -485,8 +498,11 @@ impl App {
                 match t.as_str() {
                     "hex" => Kind::Hex,
                     "image" => Kind::Image,
+                    "table" => Kind::Table,
                     _ => Kind::Text,
                 }
+            } else if self.settings.table_for_csv && table::is_table_file(l) && table::is_table_file(r) {
+                Kind::Table
             } else if util::is_image(l) && util::is_image(r) {
                 Kind::Image
             } else if util::looks_binary(lp) || util::looks_binary(rp) {
@@ -517,6 +533,7 @@ impl App {
                 Body::Image(Box::new(imagecmp::ImageTab::from_images(l, r)))
             }
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::from_text(demo::BASE_CODE, demo::LEFT_CODE, demo::MERGE_RIGHT))),
+            Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };
         self.push(body);
     }
@@ -564,6 +581,7 @@ impl App {
             Body::Hex(t) => t.command(cmd),
             Body::Image(t) => t.command(cmd),
             Body::Merge(t) => t.command(cmd),
+            Body::Table(t) => t.command(cmd),
         }
     }
 
@@ -590,6 +608,7 @@ impl App {
                 Body::Hex(t) => t.ui(ui, &env, actions),
                 Body::Image(t) => t.ui(ui, &env, actions),
                 Body::Merge(t) => t.ui(ui, &env, actions),
+                Body::Table(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });

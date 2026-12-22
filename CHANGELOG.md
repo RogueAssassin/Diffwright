@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* New tool: Table Compare for CSV, TSV and other delimited files. The two tables sit side by side with a header that
+  stays in view; changed cells, rows only on one side and columns only on one side are marked. Columns are matched by
+  header name (or by position without a header row), and rows either by a key column you choose or, by default, by
+  lining them up like lines of text so an inserted row does not shift the rest. The delimiter is detected or chosen;
+  Trim, Case and Numbers rules decide what counts as a difference. Quoted values with commas, quotes and line breaks
+  are read correctly. Table Compare has its own Options page, and `.csv`, `.tsv`, `.tab` and `.psv` files now open in
+  it (switch that off in Options to keep using Text Compare). A mod can choose the tool with `"tool": "table"`.
+
 ## 1.7.0
 
 * Mods: JSON files in the `mods` folder next to the settings (Tools > Mods, Options > Mods). A mod can map file

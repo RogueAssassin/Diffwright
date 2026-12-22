@@ -134,3 +134,23 @@ pub fn image_pair() -> (image::RgbaImage, image::RgbaImage) {
     };
     (mk(0), mk(35))
 }
+
+pub const LEFT_TABLE: &str = "\
+id,name,city,plan,seats,monthly
+101,Aroha Ltd,Auckland,Team,12,240.00
+102,Birch & Co,Perth,Solo,1,19.00
+103,Cobalt Works,Hobart,Team,8,160.00
+104,Delta Foods,Darwin,Business,40,1200.00
+105,Ember Studio,Perth,Solo,1,19.00
+106,Fjord Labs,Wellington,Team,15,300.00
+";
+
+pub const RIGHT_TABLE: &str = "\
+id,name,city,plan,seats,monthly,region
+101,Aroha Ltd,Auckland,Team,14,280.00,NZ
+102,Birch & Co,Perth,Team,3,60.00,AU
+104,Delta Foods,Darwin,Business,40,1200.00,AU
+105,Ember Studio,Perth,Solo,1,19.00,AU
+107,Granite Press,Adelaide,Solo,1,19.00,AU
+106,Fjord Labs,Wellington,Team,15,300.00,NZ
+";

@@ -18,6 +18,7 @@ fn kind_badge(kind: Option<Kind>) -> (&'static str, Color32) {
         Some(Kind::Hex) => ("HEX", rgb(0x74, 0x50, 0xb8)),
         Some(Kind::Image) => ("PIC", rgb(0x12, 0x78, 0x72)),
         Some(Kind::Merge) => ("3W", rgb(0x3b, 0x7a, 0x45)),
+        Some(Kind::Table) => ("TBL", rgb(0x6a, 0x5f, 0xa8)),
         None => ("DW", rgb(0x5b, 0x66, 0x86)),
     }
 }

@@ -170,6 +170,16 @@ impl App {
                 ui.checkbox(&mut self.settings.syntax_default, "Colour keywords, strings and comments");
                 ui.checkbox(&mut self.settings.show_ws_default, "Show spaces and tabs as marks");
             }
+            "table" => {
+                ui.label(RichText::new("New table comparisons").strong());
+                ui.checkbox(&mut self.settings.table.header, "The first row names the columns");
+                ui.checkbox(&mut self.settings.table.trim, "Ignore spaces around values");
+                ui.checkbox(&mut self.settings.table.ignore_case, "Ignore upper and lower case");
+                ui.checkbox(&mut self.settings.table.numeric, "Compare numbers as numbers (1 and 1.0 match)");
+                ui.separator();
+                ui.checkbox(&mut self.settings.table_for_csv, "Open .csv, .tsv, .tab and .psv files in Table Compare")
+                    .on_hover_text("Off: they open in Text Compare. A mod can still choose a tool for a file type.");
+            }
             "folder" => {
                 ui.label(RichText::new("New folder comparisons").strong());
                 foldercmp::rules_ui(ui, &mut self.settings.folder);
