@@ -31,7 +31,7 @@ pub(crate) fn age_group(now: u64, when: u64) -> usize {
 
 const GROUPS: [&str; 4] = ["Today", "Yesterday", "Within the last 6 days", "More than 6 days ago"];
 
-fn label_for(r: &Recent) -> String {
+pub(crate) fn label_for(r: &Recent) -> String {
     let (l, r2) = (util::file_name(&r.left), util::file_name(&r.right));
     match (l.is_empty(), r2.is_empty()) {
         (_, true) => l.to_string(),

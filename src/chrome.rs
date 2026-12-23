@@ -19,6 +19,7 @@ fn kind_badge(kind: Option<Kind>) -> (&'static str, Color32) {
         Some(Kind::Image) => ("PIC", rgb(0x12, 0x78, 0x72)),
         Some(Kind::Merge) => ("3W", rgb(0x3b, 0x7a, 0x45)),
         Some(Kind::Table) => ("TBL", rgb(0x6a, 0x5f, 0xa8)),
+        Some(Kind::Edit) => ("EDT", rgb(0xb0, 0x5a, 0x2f)),
         None => ("DW", rgb(0x5b, 0x66, 0x86)),
     }
 }
@@ -167,11 +168,10 @@ pub fn session_buttons(ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>, 
     let mut name: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
     egui::Popup::menu(&btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(280.0);
-        let short = |p: &str| if p.is_empty() { "(empty)".to_string() } else { crate::util::file_name(p).to_string() };
         ui.label(egui::RichText::new("Save this comparison").strong());
         if name.is_empty() {
             if let Some(c) = &current {
-                name = format!("{} ↔ {}", short(&c.left), short(&c.right));
+                name = crate::home::label_for(c);
             }
         }
         ui.horizontal(|ui| {
@@ -206,7 +206,7 @@ pub fn session_buttons(ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>, 
             ui.label(egui::RichText::new("Nothing opened yet").color(env.pal.muted));
         }
         for r in &env.recent_runs {
-            let text = format!("{}  ·  {} ↔ {}", r.kind, short(&r.left), short(&r.right));
+            let text = format!("{}  ·  {}", r.kind, crate::home::label_for(r));
             if ui.button(text).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
                 actions.push(Action::OpenRecent(r.clone()));
                 ui.close();

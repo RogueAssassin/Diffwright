@@ -29,7 +29,7 @@ pub const TOOLS: [Tool; 12] = [
     Tool { id: "folder_sync", title: "Folder Sync", desc: "Bring two folders in line: update both, mirror or one way", abbr: "SYN", color: c(0x2f, 0x7f, 0xa5), kind: None, planned: "Stage 3" },
     Tool { id: "text", title: "Text Compare", desc: "Side-by-side lines, in-line highlights, copy and edit", abbr: "TXT", color: c(0x2f, 0x6f, 0xb5), kind: Some(Kind::Text), planned: "" },
     Tool { id: "merge", title: "Text Merge", desc: "Two edits of one original, with conflicts to resolve", abbr: "3W", color: c(0x3b, 0x7a, 0x45), kind: Some(Kind::Merge), planned: "" },
-    Tool { id: "text_edit", title: "Text Edit", desc: "Open and edit one text file with the same colours and search", abbr: "EDT", color: c(0xb0, 0x5a, 0x2f), kind: None, planned: "Stage 3" },
+    Tool { id: "text_edit", title: "Text Edit", desc: "Open and edit one text file with the same colours and search", abbr: "EDT", color: c(0xb0, 0x5a, 0x2f), kind: Some(Kind::Edit), planned: "" },
     Tool { id: "hex", title: "Hex Compare", desc: "The exact bytes that differ in any file", abbr: "HEX", color: c(0x74, 0x50, 0xb8), kind: Some(Kind::Hex), planned: "" },
     Tool { id: "media", title: "Media Compare", desc: "Tags and properties of audio, video and picture files", abbr: "MED", color: c(0xb0, 0x4a, 0x7a), kind: None, planned: "Stage 3" },
     Tool { id: "image", title: "Picture Compare", desc: "Side by side, difference map and overlay", abbr: "PIC", color: c(0x12, 0x78, 0x72), kind: Some(Kind::Image), planned: "" },
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_listed_once_and_ids_are_unique() {
-        for k in [Kind::Text, Kind::Folder, Kind::Hex, Kind::Image, Kind::Merge, Kind::Table] {
+        for k in [Kind::Text, Kind::Folder, Kind::Hex, Kind::Image, Kind::Merge, Kind::Table, Kind::Edit] {
             assert_eq!(TOOLS.iter().filter(|t| t.kind == Some(k)).count(), 1, "{k:?}");
         }
         for (i, t) in TOOLS.iter().enumerate() {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* New tool: Text Edit. Open or create one text file, with syntax colours, line numbers, find and go to line. The
+  byte order mark and Windows line ends are kept, a file that is not UTF-8 is view-only, and saving over a file that
+  changed on disk asks first. Files up to 5 MB.
 * File Formats (Tools > File Formats, or Options): choose the tool, syntax colouring and tab width for each file
   extension. A format set here wins over a mod.
 

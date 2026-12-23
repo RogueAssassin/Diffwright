@@ -2,18 +2,19 @@
 //! tabs, status bar and the confirm dialog.
 
 use crate::chrome::{self, Icon};
-use crate::{mods, util, Action, App, Cmd, Kind};
+use crate::{mods, Action, App, Cmd, Kind};
 use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Panel, RichText, Sense, Vec2};
 
 const MENU_W: f32 = 250.0;
 
-pub const KINDS: [(Kind, &str, &str); 6] = [
+pub const KINDS: [(Kind, &str, &str); 7] = [
     (Kind::Text, "Text Compare", "Side-by-side lines, in-line highlights, copy and edit"),
     (Kind::Folder, "Folder Compare", "Two folder trees; copy, delete and open differences"),
     (Kind::Hex, "Hex Compare", "The exact bytes that differ in any file"),
     (Kind::Image, "Picture Compare", "Side by side, difference map and overlay"),
     (Kind::Merge, "Text Merge", "Two edits of one original, with conflicts to resolve"),
     (Kind::Table, "Table Compare", "CSV and other delimited tables, cell by cell"),
+    (Kind::Edit, "Text Edit", "Open and edit one text file"),
 ];
 
 /// Every command with a key: the keys, the command and how the menu shows them.
@@ -55,7 +56,8 @@ fn keys_for(id: &str) -> &'static str {
 pub fn applies(id: &str, kind: Option<Kind>) -> bool {
     use Kind::*;
     match id {
-        "save_left" | "save_right" | "edit_mode" | "find" | "find_next" | "find_prev" | "goto_line" | "undo" | "redo" => kind == Some(Text),
+        "save_left" | "save_right" | "find" | "find_next" | "find_prev" | "goto_line" => matches!(kind, Some(Text | Edit)),
+        "edit_mode" | "undo" | "redo" => kind == Some(Text),
         "copy_right" | "copy_left" => matches!(kind, Some(Text | Folder)),
         "diffs_only" => matches!(kind, Some(Text | Table)),
         "next" | "prev" => matches!(kind, Some(Text | Hex | Table)),
@@ -103,6 +105,7 @@ impl App {
             "new_image" => self.handle(Action::New(Kind::Image)),
             "new_merge" => self.handle(Action::New(Kind::Merge)),
             "new_table" => self.handle(Action::New(Kind::Table)),
+            "new_edit" => self.handle(Action::New(Kind::Edit)),
             "open_files" => {
                 if let Some(f) = rfd::FileDialog::new().set_title("Pick two files to compare").pick_files() {
                     self.take_paths(f.iter().map(|p| p.to_string_lossy().into_owned()).collect());
@@ -239,7 +242,7 @@ impl App {
                         ui.label("Nothing yet");
                     }
                     for r in &s.recent {
-                        let text = format!("{} ↔ {}", util::file_name(&r.left), util::file_name(&r.right));
+                        let text = crate::home::label_for(r);
                         if ui.button(text).on_hover_text(format!("{}\n{}", r.left, r.right)).clicked() {
                             open_recent = Some(r.clone());
                             ui.close();

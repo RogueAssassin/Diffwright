@@ -19,6 +19,7 @@ mod syntax;
 mod table;
 mod tablecmp;
 mod textcmp;
+mod textedit;
 mod options;
 mod tools;
 mod update;
@@ -43,6 +44,7 @@ pub enum Kind {
     Image,
     Merge,
     Table,
+    Edit,
 }
 
 impl Kind {
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Image => "image",
             Kind::Merge => "merge",
             Kind::Table => "table",
+            Kind::Edit => "edit",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -64,6 +67,7 @@ impl Kind {
             "image" => Kind::Image,
             "merge" => Kind::Merge,
             "table" => Kind::Table,
+            "edit" => Kind::Edit,
             _ => return None,
         })
     }
@@ -128,6 +132,7 @@ pub(crate) enum Body {
     Image(Box<imagecmp::ImageTab>),
     Merge(Box<mergecmp::MergeTab>),
     Table(Box<tablecmp::TableTab>),
+    Edit(Box<textedit::TextEditTab>),
 }
 
 impl Body {
@@ -140,11 +145,12 @@ impl Body {
             Body::Image(_) => Kind::Image,
             Body::Merge(_) => Kind::Merge,
             Body::Table(_) => Kind::Table,
+            Body::Edit(_) => Kind::Edit,
         })
     }
 
     pub(crate) fn unsaved(&self) -> bool {
-        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty)
+        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty())
     }
 
     pub(crate) fn info(&self) -> Info {
@@ -156,6 +162,7 @@ impl Body {
             Body::Image(t) => t.info(),
             Body::Merge(t) => t.info(),
             Body::Table(t) => t.info(),
+            Body::Edit(t) => t.info(),
         }
     }
 
@@ -169,6 +176,7 @@ impl Body {
             Body::Image(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Merge(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Table(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Edit(t) => (t.file.clone(), String::new()),
         })
     }
 
@@ -176,6 +184,7 @@ impl Body {
     pub(crate) fn status_cells(&self) -> Vec<String> {
         match self {
             Body::Text(t) => t.status_cells(),
+            Body::Edit(t) => t.status_cells(),
             _ => vec![self.status()],
         }
     }
@@ -189,11 +198,13 @@ impl Body {
             Body::Image(t) => t.status_line(),
             Body::Merge(t) => t.status_line(),
             Body::Table(t) => t.status_line(),
+            Body::Edit(t) => t.status_line(),
         }
     }
 
     /// The two paths and kind, to reopen a closed tab.
     fn recent(&self) -> Option<Recent> {
+        let none = String::new();
         let (left, right, base) = match self {
             Body::Home => return None,
             Body::Text(t) => (&t.left_path, &t.right_path, None),
@@ -202,6 +213,7 @@ impl Body {
             Body::Image(t) => (&t.left_path, &t.right_path, None),
             Body::Merge(t) => (&t.left_path, &t.right_path, Some(&t.base_path)),
             Body::Table(t) => (&t.left_path, &t.right_path, None),
+            Body::Edit(t) => (&t.file, &none, None),
         };
         (!left.is_empty() || !right.is_empty()).then(|| Recent {
             kind: self.kind().map(Kind::key).unwrap_or_default().into(),
@@ -228,6 +240,7 @@ impl Tab {
             Body::Image(t) => t.title(),
             Body::Merge(t) => t.title(),
             Body::Table(t) => t.title(),
+            Body::Edit(t) => t.title(),
         }
     }
 }
@@ -409,7 +422,7 @@ impl App {
         match (tool.kind, paths.as_slice()) {
             (None, _) => self.message = format!("{} is planned: {}.", tool.title, tool.planned),
             (Some(k), [l, r, ..]) => self.open(k, l, r, true),
-            (Some(k), [l]) => self.open(k, l, "", false),
+            (Some(k), [l]) => self.open(k, l, "", k == Kind::Edit),
             (Some(_), []) => {}
         }
     }
@@ -479,6 +492,7 @@ impl App {
             Kind::Hex => Body::Hex(Box::new(hexcmp::HexTab::new(l, r))),
             Kind::Image => Body::Image(Box::new(imagecmp::ImageTab::new(l, r))),
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
+            Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::new(l))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
@@ -539,6 +553,7 @@ impl App {
                 Body::Image(Box::new(imagecmp::ImageTab::from_images(l, r)))
             }
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::from_text(demo::BASE_CODE, demo::LEFT_CODE, demo::MERGE_RIGHT))),
+            Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::from_text(demo::LEFT_CODE))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };
         self.push(body);
@@ -588,6 +603,7 @@ impl App {
             Body::Image(t) => t.command(cmd),
             Body::Merge(t) => t.command(cmd),
             Body::Table(t) => t.command(cmd),
+            Body::Edit(t) => t.command(cmd),
         }
     }
 
@@ -615,6 +631,7 @@ impl App {
                 Body::Image(t) => t.ui(ui, &env, actions),
                 Body::Merge(t) => t.ui(ui, &env, actions),
                 Body::Table(t) => t.ui(ui, &env, actions),
+                Body::Edit(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });
