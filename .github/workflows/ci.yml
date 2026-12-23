@@ -18,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-22.04]
+        # macOS on Intel: GitHub's arm64 runners are short of capacity, and jobs there
+        # were cancelled before a runner picked them up. Installers are still built on arm64.
+        os: [windows-latest, macos-26-intel, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
