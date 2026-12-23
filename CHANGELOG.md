@@ -10,6 +10,15 @@
   are read correctly. Table Compare has its own Options page, and `.csv`, `.tsv`, `.tab` and `.psv` files now open in
   it (switch that off in Options to keep using Text Compare). A mod can choose the tool with `"tool": "table"`.
 
+* A file can be compared when the other one does not exist: the missing side shows as empty and is never written.
+  Open the two paths from the command line, an Auto-saved entry or a saved session.
+* Options > General can export, import and restore the settings. An imported file cannot switch on mod programs or
+  the update check, and the list of opened files is not exported.
+* Session > New Window starts a second window. Each window saves its settings when it closes, so the last one closed
+  wins.
+* Editing: an inserted line starts with the indent of the line above, and the status bar shows how many lines the
+  Diffs and Same views hide. Both can be switched off on the Text Compare options page.
+
 ## 1.7.0
 
 * Mods: JSON files in the `mods` folder next to the settings (Tools > Mods, Options > Mods). A mod can map file

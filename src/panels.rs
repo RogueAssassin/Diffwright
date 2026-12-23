@@ -123,6 +123,15 @@ impl App {
                     self.handle(Action::OpenRecent(r));
                 }
             }
+            "new_window" => {
+                // the new window reads the settings from disk, so write the current ones first
+                if self.persist {
+                    self.settings.save();
+                }
+                if let Err(e) = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
+                    self.message = format!("Could not open a new window: {e}");
+                }
+            }
             "exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "copy_right" => self.command(Cmd::Copy(true)),
             "copy_left" => self.command(Cmd::Copy(false)),
@@ -233,6 +242,7 @@ impl App {
                         }
                     }
                 });
+                item(ui, "New Window", "new_window");
                 item(ui, "Reopen Closed Tab", "reopen");
                 ui.separator();
                 item(ui, "Home", "home");

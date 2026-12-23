@@ -105,6 +105,55 @@ impl App {
         );
     }
 
+    fn settings_file_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Settings file").strong());
+        let dialog = || rfd::FileDialog::new().add_filter("Diffwright settings", &["json"]);
+        let armed = ui.scope_id().with("restore_armed");
+        let now = ui.input(|i| i.time);
+        let sure = ui.data(|d| d.get_temp::<f64>(armed)).is_some_and(|t| now - t < 5.0);
+        if sure {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Export…").clicked() {
+                if let Some(p) = dialog().set_file_name("diffwright-settings.json").save_file() {
+                    self.message = match self.settings.export_to(&p) {
+                        Ok(()) => "Settings exported".into(),
+                        Err(e) => format!("Could not export: {e}"),
+                    };
+                }
+            }
+            if ui.button("Import…").clicked() {
+                if let Some(p) = dialog().pick_file() {
+                    match self.settings.import_from(&p) {
+                        Ok(s) => {
+                            self.replace_settings(s);
+                            self.message = "Settings imported".into();
+                        }
+                        Err(e) => self.message = format!("Could not import: {e}"),
+                    }
+                }
+            }
+            let label = if sure { "Click again to restore defaults" } else { "Restore defaults" };
+            if ui.button(label).on_hover_text("Saved sessions and the list of opened files are kept").clicked() {
+                if sure {
+                    let s = self.settings.restored();
+                    self.replace_settings(s);
+                    self.message = "Default settings restored".into();
+                }
+                ui.data_mut(|d| d.insert_temp(armed, if sure { f64::MIN } else { now }));
+            }
+        });
+    }
+
+    fn replace_settings(&mut self, settings: crate::settings::Settings) {
+        self.settings = settings;
+        self.home_sel = None;
+        if self.persist {
+            self.reload_mods();
+        }
+    }
+
     fn options_page_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let muted = self.theme.chrome_text;
         let page = self.options_page;
@@ -144,6 +193,8 @@ impl App {
                     }
                 });
                 ui.separator();
+                self.settings_file_ui(ui);
+                ui.separator();
                 ui.label(RichText::new("Updates").strong());
                 let mut on = self.settings.check_updates;
                 if ui.checkbox(&mut on, "Check for a newer version when the program starts").on_hover_text("Off by default. Sends one request to GitHub with only the program name and version.").changed() {
@@ -165,6 +216,10 @@ impl App {
                     ui.label("Number of context lines:");
                     ui.add(egui::DragValue::new(&mut self.settings.context_lines).range(0..=50));
                 });
+                ui.separator();
+                ui.label(RichText::new("Editing").strong());
+                ui.checkbox(&mut self.settings.auto_indent, "Indent an inserted line like the line above");
+                ui.checkbox(&mut self.settings.filtered_counts, "Show how many lines a filtered view hides");
                 ui.separator();
                 ui.label(RichText::new("Appearance of new comparisons").strong());
                 ui.checkbox(&mut self.settings.syntax_default, "Colour keywords, strings and comments");

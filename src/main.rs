@@ -288,7 +288,7 @@ pub(crate) struct App {
     pub(crate) active: usize,
     next_id: u64,
     pub(crate) settings: Settings,
-    persist: bool,
+    pub(crate) persist: bool,
     pub(crate) theme: Theme,
     pub(crate) show_settings: bool,
     pub(crate) show_about: bool,
@@ -469,6 +469,8 @@ impl App {
                 t.context_lines = self.settings.context_lines;
                 t.syntax_on = self.settings.syntax_default;
                 t.show_ws = self.settings.show_ws_default;
+                t.auto_indent = self.settings.auto_indent;
+                t.filtered_counts = self.settings.filtered_counts;
                 Body::Text(Box::new(t))
             }
             Kind::Folder => Body::Folder(Box::new(foldercmp::FolderTab::new(l, r, self.settings.folder))),
@@ -489,8 +491,10 @@ impl App {
         self.message.clear();
         if lp.is_dir() && rp.is_dir() {
             self.open(Kind::Folder, l, r, true);
-        } else if lp.is_file() && rp.is_file() {
-            let forced = match (mods::tool_for(l), mods::tool_for(r)) {
+        } else if let Some((a, b)) = detect_pair(l, r) {
+            // with one side missing, the tool is chosen from the file that is there
+            let (lp, rp) = (Path::new(a), Path::new(b));
+            let forced = match (mods::tool_for(a), mods::tool_for(b)) {
                 (Some(a), Some(b)) if a == b => Some(a),
                 _ => None,
             };
@@ -501,9 +505,9 @@ impl App {
                     "table" => Kind::Table,
                     _ => Kind::Text,
                 }
-            } else if self.settings.table_for_csv && table::is_table_file(l) && table::is_table_file(r) {
+            } else if self.settings.table_for_csv && table::is_table_file(a) && table::is_table_file(b) {
                 Kind::Table
-            } else if util::is_image(l) && util::is_image(r) {
+            } else if util::is_image(a) && util::is_image(b) {
                 Kind::Image
             } else if util::looks_binary(lp) || util::looks_binary(rp) {
                 Kind::Hex
@@ -707,6 +711,22 @@ impl eframe::App for App {
         if self.persist {
             self.settings.save();
         }
+    }
+}
+
+/// The two files to choose a tool from: the pair itself, or the one that exists twice when the other
+/// path names nothing.
+fn detect_pair<'a>(l: &'a str, r: &'a str) -> Option<(&'a str, &'a str)> {
+    let (lp, rp) = (Path::new(l), Path::new(r));
+    let gone = |p: &Path| !p.as_os_str().is_empty() && !p.exists();
+    if lp.is_file() && rp.is_file() {
+        Some((l, r))
+    } else if lp.is_file() && gone(rp) {
+        Some((l, l))
+    } else if rp.is_file() && gone(lp) {
+        Some((r, r))
+    } else {
+        None
     }
 }
 

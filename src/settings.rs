@@ -64,6 +64,10 @@ pub struct Settings {
     pub table: crate::table::TableOpts,
     /// .csv, .tsv and similar files open in Table Compare instead of Text Compare.
     pub table_for_csv: bool,
+    /// A line inserted while editing starts with the indent of the line above.
+    pub auto_indent: bool,
+    /// The status bar says how many lines the Diffs and Same views hide.
+    pub filtered_counts: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +100,8 @@ impl Default for Settings {
             theme_mod: String::new(),
             table: Default::default(),
             table_for_csv: true,
+            auto_indent: true,
+            filtered_counts: true,
         }
     }
 }
@@ -135,6 +141,35 @@ impl Settings {
         }
     }
 
+    /// Writes the settings to a file the user picked. The list of opened files is left out.
+    pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
+        let mut out = self.clone();
+        out.recent.clear();
+        let text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| e.to_string())
+    }
+
+    /// Reads an exported file. A file is never able to switch on starting programs or going online:
+    /// those two keep their current value, as does the list of opened files.
+    pub fn import_from(&self, path: &std::path::Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if value.get("font_size").is_none() || value.get("dark").is_none() {
+            return Err("not a Diffwright settings file".into());
+        }
+        let mut new: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        new.font_size = new.font_size.clamp(10.0, 24.0);
+        new.allow_mod_programs = self.allow_mod_programs;
+        new.check_updates = self.check_updates;
+        new.recent = self.recent.clone();
+        Ok(new)
+    }
+
+    /// Factory settings, keeping saved sessions and the list of opened files.
+    pub fn restored(&self) -> Self {
+        Self { sessions: self.sessions.clone(), recent: self.recent.clone(), ..Self::default() }
+    }
+
     pub fn push_recent(&mut self, mut r: Recent) {
         if !self.record_recent {
             return;
@@ -144,5 +179,33 @@ impl Settings {
             .retain(|x| !(x.kind == r.kind && x.left == r.left && x.right == r.right && x.base == r.base));
         self.recent.insert(0, r);
         self.recent.truncate(self.recent_limit.clamp(1, 100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_import_and_restore() {
+        let dir = std::env::temp_dir().join(format!("diffwright-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.json");
+        let recent = Recent { kind: "text".into(), left: "a".into(), right: "b".into(), ..Default::default() };
+        let theirs = Settings { font_size: 18.0, allow_mod_programs: true, check_updates: true, recent: vec![recent.clone()], ..Default::default() };
+        theirs.export_to(&file).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("\"left\""));
+
+        let mine = Settings { recent: vec![recent], ..Default::default() };
+        let got = mine.import_from(&file).unwrap();
+        assert_eq!(got.font_size, 18.0);
+        assert!(!got.allow_mod_programs && !got.check_updates);
+        assert_eq!(got.recent.len(), 1);
+        assert_eq!(got.restored().font_size, 14.0);
+        assert_eq!(got.restored().recent.len(), 1);
+
+        std::fs::write(&file, "{\"name\": \"other\"}").unwrap();
+        assert!(mine.import_from(&file).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

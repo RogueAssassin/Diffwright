@@ -86,6 +86,11 @@ pub struct TextTab {
     files: [String; 2],
     bom: [bool; 2],
     lossy: [bool; 2],
+    /// The path given for this side does not exist: it shows as empty and cannot be edited.
+    missing: [bool; 2],
+    /// Auto-indent inserted lines; say how many lines a filtered view hides.
+    pub auto_indent: bool,
+    pub filtered_counts: bool,
     /// A reload was asked for once while there are unsaved changes.
     reload_armed: bool,
     pending: Vec<Cmd>,
@@ -142,6 +147,9 @@ impl TextTab {
             files: Default::default(),
             bom: [false; 2],
             lossy: [false; 2],
+            missing: [false; 2],
+            auto_indent: true,
+            filtered_counts: true,
             reload_armed: false,
             pending: Vec::new(),
             hscroll: 0.0,
@@ -170,7 +178,13 @@ impl TextTab {
         self.status.clear();
         for side in 0..2 {
             let path = if side == 0 { self.left_path.clone() } else { self.right_path.clone() };
+            self.missing[side] = false;
             if path.is_empty() {
+                continue;
+            }
+            // nothing loaded on this side yet and no such file: compare the other side against nothing
+            if self.files[side].is_empty() && !std::path::Path::new(&path).exists() {
+                self.missing[side] = true;
                 continue;
             }
             match util::read_text_file(&path) {
@@ -222,10 +236,14 @@ impl TextTab {
 
     pub fn info(&self) -> Info {
         let st = diff::stats(&self.rows);
-        let name = |p: &str| if p.is_empty() { "Not from a file".to_string() } else { p.to_string() };
+        let name = |side: usize| match &self.files[side] {
+            p if !p.is_empty() => p.clone(),
+            _ if self.missing[side] => "File not found".to_string(),
+            _ => "Not from a file".to_string(),
+        };
         vec![
-            ("Left file", name(&self.files[0])),
-            ("Right file", name(&self.files[1])),
+            ("Left file", name(0)),
+            ("Right file", name(1)),
             ("Differences", self.hunks.len().to_string()),
             ("Lines", format!("{} left, {} right", self.ll.len(), self.rl.len())),
             ("Matching", format!("{} same, {} unimportant", st.same, st.unimportant)),
@@ -244,6 +262,10 @@ impl TextTab {
             cells.push(row_state(row.kind).to_string());
         }
         cells.push(if self.editing.is_some() { "Insert" } else { "Browse" }.to_string());
+        let hidden = self.rows.len() - self.view_indices().len();
+        if self.filtered_counts && hidden > 0 {
+            cells.push(format!("{hidden} lines hidden"));
+        }
         if self.files.iter().any(|f| !f.is_empty()) {
             cells.push(format!("Load time: {:.2} seconds", self.load_secs));
         }
@@ -375,6 +397,9 @@ impl TextTab {
             self.status = "That side is not UTF-8 text, so copying from it would damage characters".into();
             return;
         }
+        if !self.writable(to_right) {
+            return;
+        }
         self.snapshot();
         let (src_lines, dst_lines): (&Vec<String>, &Vec<String>) =
             if to_right { (&self.ll, &self.rl) } else { (&self.rl, &self.ll) };
@@ -437,6 +462,10 @@ impl TextTab {
 
     /// False, with a message, when the side was not valid UTF-8 and so must not be changed.
     fn writable(&mut self, right: bool) -> bool {
+        if self.missing[right as usize] {
+            self.status = "That file was not found, so there is nothing to change on that side".into();
+            return false;
+        }
         if self.lossy[right as usize] {
             self.status = "That side is not UTF-8 text, so it cannot be changed here".into();
             return false;
@@ -509,10 +538,14 @@ impl TextTab {
                     None => self.insert_pos(row, right),
                 };
                 let mut lines = self.side_lines(right);
-                lines.insert(pos, String::new());
+                let indent: String = match pos.checked_sub(1).and_then(|i| lines.get(i)) {
+                    Some(above) if self.auto_indent => above.chars().take_while(|c| *c == ' ' || *c == '\t').collect(),
+                    _ => String::new(),
+                };
+                lines.insert(pos, indent.clone());
                 self.snapshot();
                 self.set_lines(right, lines);
-                self.editing = Some(LineEdit { line: pos, right, buf: String::new(), focus: true });
+                self.editing = Some(LineEdit { line: pos, right, buf: indent, focus: true });
             }
             RowAct::Delete => {
                 let Some(i) = mine else { return };
@@ -775,7 +808,11 @@ impl TextTab {
                         if !self.when[idx].is_empty() {
                             ui.label(m(self.when[idx].clone()));
                         }
-                        ui.label(m(if has_text { format!("{} bytes", thousands(bytes as u64)) } else { "Not from a file".into() }));
+                        if self.missing[idx] {
+                            ui.label(RichText::new("File not found").size(12.0).color(env.pal.changed_band));
+                        } else {
+                            ui.label(m(if has_text { format!("{} bytes", thousands(bytes as u64)) } else { "Not from a file".into() }));
+                        }
                         ui.menu_button(m(self.lang[idx].name().to_string()), |ui| {
                             for l in Lang::ALL {
                                 if ui.selectable_label(self.lang[idx] == l, l.name()).clicked() {
@@ -884,7 +921,8 @@ impl TextTab {
             egui::CentralPanel::default().show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.columns(2, |cols| {
-                        let l = cols[0].add(
+                        let l = cols[0].add_enabled(
+                            !self.missing[0],
                             TextEdit::multiline(&mut self.left)
                                 .code_editor()
                                 .desired_width(f32::INFINITY)
@@ -894,7 +932,8 @@ impl TextTab {
                             self.left_dirty = true;
                             edited = true;
                         }
-                        let r = cols[1].add(
+                        let r = cols[1].add_enabled(
+                            !self.missing[1],
                             TextEdit::multiline(&mut self.right)
                                 .code_editor()
                                 .desired_width(f32::INFINITY)
@@ -1528,6 +1567,33 @@ mod edit_tests {
 #[cfg(test)]
 mod status_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_side_is_compared_but_never_written() {
+        let dir = std::env::temp_dir().join(format!("diffwright-orphan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let there = dir.join("a.txt").to_string_lossy().into_owned();
+        let gone = dir.join("gone.txt").to_string_lossy().into_owned();
+        std::fs::write(&there, "one\ntwo\n").unwrap();
+        let mut t = TextTab::new(&there, &gone, DiffOptions::default(), false);
+        assert!(t.missing == [false, true] && t.status.is_empty());
+        assert_eq!(t.hunks.len(), 1);
+        assert!(!t.writable(true) && t.writable(false));
+        t.copy_hunk(true);
+        assert!(!t.right_dirty && t.right.is_empty());
+        assert!(!std::path::Path::new(&gone).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inserted_lines_keep_the_indent() {
+        let mut t = TextTab::from_text("    a\n", "    a\n", DiffOptions::default());
+        t.row_action(RowAct::InsertBelow, 0, false);
+        assert_eq!(t.ll[1], "    ");
+        t.auto_indent = false;
+        t.row_action(RowAct::InsertBelow, 0, false);
+        assert_eq!(t.ll[1], "");
+    }
 
     #[test]
     fn status_bar_cells() {
