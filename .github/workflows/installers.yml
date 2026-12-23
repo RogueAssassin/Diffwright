@@ -8,7 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a release when all three builds pass
+        description: Publish a release when the builds pass
+        type: boolean
+        default: false
+      skip_macos:
+        description: Leave out the macOS installer (when GitHub has no macOS runner free)
         type: boolean
         default: false
 
@@ -47,13 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            formats: nsis
-          - os: macos-latest
-            formats: app,dmg
-          - os: ubuntu-22.04
-            formats: deb,appimage
+        include: ${{ fromJSON(inputs.skip_macos && '[{"os":"windows-latest","formats":"nsis"},{"os":"ubuntu-22.04","formats":"deb,appimage"}]' || '[{"os":"windows-latest","formats":"nsis"},{"os":"macos-latest","formats":"app,dmg"},{"os":"ubuntu-22.04","formats":"deb,appimage"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       # Windows: build the Visual C++ runtime into the program, as servers often lack it
@@ -147,21 +145,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.number }}
+          SKIP_MACOS: ${{ inputs.skip_macos }}
         run: |
-          files=("built/diffwright_${VERSION}_x64-setup.exe" "built/Diffwright_${VERSION}_aarch64.dmg" "built/diffwright_${VERSION}_amd64.deb" "built/diffwright_${VERSION}_x86_64.AppImage")
+          files=("built/diffwright_${VERSION}_x64-setup.exe" "built/diffwright_${VERSION}_amd64.deb" "built/diffwright_${VERSION}_x86_64.AppImage")
+          if [ "$SKIP_MACOS" != true ]; then files+=("built/Diffwright_${VERSION}_aarch64.dmg"); fi
           for f in "${files[@]}"; do test -f "$f" || { echo "::error::missing $f"; exit 1; }; done
           {
             awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md
             echo '## SHA-256'
             echo
             echo '```'
-            (cd built && sha256sum *.exe *.dmg *.deb *.AppImage)
+            (cd built && sha256sum "${files[@]#built/}")
             echo '```'
             echo
             if test -f built/signed.txt; then
               echo 'The Windows installer is Authenticode-signed and timestamped. The macOS and Linux installers are not signed, so macOS warns before running the app.'
             else
               echo 'The installers are not code-signed, so Windows and macOS warn before running them.'
+            fi
+            if [ "$SKIP_MACOS" = true ]; then
+              echo
+              echo 'This release has no macOS installer: GitHub had no macOS runner free to build it.'
             fi
           } > notes.md
           gh release create "v$VERSION" "${files[@]}" --title "Diffwright $VERSION" --notes-file notes.md --target "$GITHUB_SHA" --latest
