@@ -51,6 +51,7 @@ pub struct TextTab {
     when: [String; 2],
     eol: [&'static str; 2],
     lang: [Lang; 2],
+    tab: [usize; 2],
     pub syntax_on: bool,
     /// First visible row and how many rows fit, as last drawn, for the overview map.
     vp: (usize, usize),
@@ -119,6 +120,7 @@ impl TextTab {
             when: Default::default(),
             eol: [""; 2],
             lang: [Lang::Plain; 2],
+            tab: [crate::formats::DEFAULT_TAB; 2],
             syntax_on: true,
             vp: (0, 0),
             show_ws: false,
@@ -194,6 +196,7 @@ impl TextTab {
                     self.lossy[side] = f.lossy;
                     self.when[side] = file_when(&path);
                     self.lang[side] = Lang::for_path(&path);
+                    self.tab[side] = crate::formats::tab_width(&path);
                     if f.lossy {
                         self.status = format!("{} is not UTF-8 text: it can be viewed but not saved", util::file_name(&self.files[side]));
                     }
@@ -300,7 +303,7 @@ impl TextTab {
         self.max_chars = l
             .iter()
             .chain(r.iter())
-            .map(|s| s.chars().count() + s.matches('\t').count() * 3)
+            .map(|s| s.chars().count() + s.matches('\t').count() * (self.tab[0].max(self.tab[1]) - 1))
             .max()
             .unwrap_or(0);
         self.ll = l.iter().map(|s| s.to_string()).collect();
@@ -1226,7 +1229,7 @@ impl TextTab {
                     } else {
                         Vec::new()
                     };
-                    let style = LineStyle { font: &font, color, hot: pal.changed_strong, mark_bg, fg: &fg, ws };
+                    let style = LineStyle { font: &font, color, hot: pal.changed_strong, mark_bg, fg: &fg, ws, tab: self.tab[is_right] };
                     let g = ui.fonts_mut(|f| f.layout_job(line_job(&lines[i], &ranges, &marks, &style)));
                     ui.painter().with_clip_rect(clip).galley(pos, g, color);
                 }
@@ -1312,7 +1315,7 @@ impl TextTab {
                 ui.label(RichText::new(arrow).color(env.pal.arrow));
                 match idx {
                     Some(i) => {
-                        let style = LineStyle { font: &font, color, hot: env.pal.changed_strong, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false };
+                        let style = LineStyle { font: &font, color, hot: env.pal.changed_strong, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false, tab: self.tab[(arrow == "⬅") as usize] };
                         ui.add(egui::Label::new(line_job(&lines[i], &ranges, &[], &style)).truncate());
                     }
                     None => {
@@ -1342,6 +1345,8 @@ struct LineStyle<'a> {
     fg: &'a [(Range<usize>, Color32)],
     /// Show spaces and tabs as marks.
     ws: bool,
+    /// Columns a tab takes.
+    tab: usize,
 }
 
 /// One line of code as a layout job: changed characters on a stronger background, find matches marked.
@@ -1350,9 +1355,11 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
     job.wrap.max_width = f32::INFINITY;
     let fmt = |color: Color32, bg: Color32| egui::TextFormat { font_id: st.font.clone(), color, background: bg, ..Default::default() };
     if ranges.is_empty() && marks.is_empty() && st.fg.is_empty() && !st.ws {
-        job.append(&text.replace('\t', "    "), 0.0, fmt(st.color, Color32::TRANSPARENT));
+        job.append(&text.replace('\t', &" ".repeat(st.tab)), 0.0, fmt(st.color, Color32::TRANSPARENT));
         return job;
     }
+    let spaces = " ".repeat(st.tab);
+    let arrow = format!("→{}", " ".repeat(st.tab.saturating_sub(1)));
     for (ci, ch) in text.chars().enumerate() {
         let color = st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color);
         let bg = if marks.iter().any(|r| r.contains(&ci)) {
@@ -1364,8 +1371,8 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
         };
         let mut buf = [0u8; 4];
         let s: &str = match ch {
-            '\t' if st.ws => "→   ",
-            '\t' => "    ",
+            '\t' if st.ws => &arrow,
+            '\t' => &spaces,
             ' ' if st.ws => "·",
             _ => ch.encode_utf8(&mut buf),
         };

@@ -34,7 +34,7 @@ impl Lang {
     }
 
     pub fn for_path(path: &str) -> Lang {
-        if let Some(l) = crate::mods::syntax_for(path) {
+        if let Some(l) = crate::formats::syntax_for(path) {
             return l;
         }
         let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();

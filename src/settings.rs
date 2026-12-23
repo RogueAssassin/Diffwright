@@ -68,6 +68,8 @@ pub struct Settings {
     pub auto_indent: bool,
     /// The status bar says how many lines the Diffs and Same views hide.
     pub filtered_counts: bool,
+    /// Tool, syntax and tab width per file type (Options > File Formats).
+    pub formats: Vec<crate::formats::FileFormat>,
 }
 
 impl Default for Settings {
@@ -102,6 +104,7 @@ impl Default for Settings {
             table_for_csv: true,
             auto_indent: true,
             filtered_counts: true,
+            formats: Vec::new(),
         }
     }
 }

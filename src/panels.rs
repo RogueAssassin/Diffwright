@@ -172,6 +172,10 @@ impl App {
             "text_reset" => self.settings.font_size = 14.0,
             "options" | "defaults" => self.show_settings = true,
             "log" => self.settings.show_log = !self.settings.show_log,
+            "formats" => {
+                self.options_page = "formats";
+                self.show_settings = true;
+            }
             "mods" => {
                 self.options_page = "mods";
                 self.show_settings = true;
@@ -331,6 +335,7 @@ impl App {
             ui.menu_button("Tools", |ui| {
                 ui.set_min_width(MENU_W);
                 item(ui, "Options…", "options");
+                item(ui, "File Formats…", "formats");
                 ui.separator();
                 ui.menu_button("Try a Sample", |ui| {
                     for (k, label, _) in KINDS {

@@ -25,6 +25,7 @@ impl App {
                     ui.set_width(170.0);
                     ui.set_min_height(400.0);
                     page_button(ui, &mut self.options_page, "general", "General");
+                    page_button(ui, &mut self.options_page, "formats", "File Formats");
                     page_button(ui, &mut self.options_page, "mods", "Mods");
                     ui.add_space(8.0);
                     ui.label(RichText::new("Tools").size(11.5).color(self.theme.chrome_text));
@@ -105,6 +106,53 @@ impl App {
         );
     }
 
+    fn formats_page(&mut self, ui: &mut egui::Ui) {
+        let muted = self.theme.chrome_text;
+        ui.label(RichText::new("File Formats").strong());
+        ui.label(RichText::new("Choose how files of a type open. The first row that lists an extension wins, over mods and the built-in choice. Changes apply to comparisons opened or reloaded from now on.").color(muted));
+        ui.add_space(6.0);
+        const TOOLS: [(&str, &str); 5] = [("", "Automatic"), ("text", "Text"), ("table", "Table"), ("hex", "Hex"), ("image", "Picture")];
+        const SYNTAX: [(&str, &str); 7] = [("", "Automatic"), ("plain", "Plain text"), ("rust", "Rust"), ("c-like", "C-like"), ("python", "Python"), ("script", "Script"), ("json", "JSON")];
+        let combo = |ui: &mut egui::Ui, id: (&str, usize), value: &mut String, choices: &[(&str, &str)]| {
+            let shown = choices.iter().find(|c| c.0 == value.as_str()).map_or(value.as_str(), |c| c.1).to_string();
+            egui::ComboBox::from_id_salt(id).selected_text(shown).width(100.0).show_ui(ui, |ui| {
+                for (key, label) in choices {
+                    ui.selectable_value(value, key.to_string(), *label);
+                }
+            });
+        };
+        let before = self.settings.formats.clone();
+        let mut remove = None;
+        egui::Grid::new("formats").num_columns(5).spacing([10.0, 6.0]).show(ui, |ui| {
+            for title in ["Extensions", "Opens in", "Syntax", "Tab width", ""] {
+                ui.label(RichText::new(title).size(11.5).color(muted));
+            }
+            ui.end_row();
+            for (i, f) in self.settings.formats.iter_mut().enumerate() {
+                ui.add(egui::TextEdit::singleline(&mut f.extensions).desired_width(150.0).hint_text("cs, csproj"));
+                combo(ui, ("tool", i), &mut f.tool, &TOOLS);
+                combo(ui, ("syntax", i), &mut f.syntax, &SYNTAX);
+                let mut tab = if f.tab_width == 0 { crate::formats::DEFAULT_TAB } else { f.tab_width };
+                if ui.add(egui::DragValue::new(&mut tab).range(1..=16)).changed() {
+                    f.tab_width = tab;
+                }
+                if ui.button("Remove").clicked() {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            self.settings.formats.remove(i);
+        }
+        if ui.button("Add a format").clicked() {
+            self.settings.formats.push(Default::default());
+        }
+        if self.settings.formats != before {
+            crate::formats::set(&self.settings.formats);
+        }
+    }
+
     fn settings_file_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Settings file").strong());
         let dialog = || rfd::FileDialog::new().add_filter("Diffwright settings", &["json"]);
@@ -149,6 +197,7 @@ impl App {
     fn replace_settings(&mut self, settings: crate::settings::Settings) {
         self.settings = settings;
         self.home_sel = None;
+        crate::formats::set(&self.settings.formats);
         if self.persist {
             self.reload_mods();
         }
@@ -202,6 +251,7 @@ impl App {
                 }
             }
             "mods" => self.mods_page(ui),
+            "formats" => self.formats_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
                 ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");

@@ -5,6 +5,7 @@ mod chrome;
 mod demo;
 mod diff;
 mod foldercmp;
+mod formats;
 mod hexcmp;
 mod home;
 mod icon;
@@ -320,6 +321,7 @@ impl App {
         let persist = cli.screenshot.is_none();
         let settings = if persist { Settings::load() } else { Settings::default() };
         if persist {
+            formats::set(&settings.formats);
             mods::set_disabled(&settings.mods_disabled);
             mods::reload();
         }
@@ -494,7 +496,7 @@ impl App {
         } else if let Some((a, b)) = detect_pair(l, r) {
             // with one side missing, the tool is chosen from the file that is there
             let (lp, rp) = (Path::new(a), Path::new(b));
-            let forced = match (mods::tool_for(a), mods::tool_for(b)) {
+            let forced = match (formats::tool_for(a), formats::tool_for(b)) {
                 (Some(a), Some(b)) if a == b => Some(a),
                 _ => None,
             };

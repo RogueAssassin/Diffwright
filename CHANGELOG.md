@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* File Formats (Tools > File Formats, or Options): choose the tool, syntax colouring and tab width for each file
+  extension. A format set here wins over a mod.
+
 ## 1.8.0
 
 * New tool: Table Compare for CSV, TSV and other delimited files. The two tables sit side by side with a header that

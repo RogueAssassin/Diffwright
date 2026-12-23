@@ -378,7 +378,7 @@ impl MergeTab {
                             p.text(Pos2::new(cr.min.x + num_w - 8.0, cr.center().y), Align2::RIGHT_CENTER, (starts[n][k] + i + 1).to_string(), FontId::monospace(env.font * 0.85), pal.gutter);
                         }
                         let clip = Rect::from_min_max(Pos2::new(cr.min.x + num_w, cr.min.y), cr.max);
-                        let g = p.layout_no_wrap(s.replace('\t', "    "), font.clone(), tc);
+                        let g = p.layout_no_wrap(s.replace('\t', &" ".repeat(crate::formats::tab_width(&self.left_path))), font.clone(), tc);
                         p.with_clip_rect(clip).galley(Pos2::new(clip.min.x - hscroll, cr.min.y + (row_h - env.font * 1.2) / 2.0), g, tc);
                     }
                     // the bands between the panes join each change to its neighbours
