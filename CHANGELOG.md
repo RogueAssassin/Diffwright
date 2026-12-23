@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 * New tool: Table Compare for CSV, TSV and other delimited files. The two tables sit side by side with a header that
   stays in view; changed cells, rows only on one side and columns only on one side are marked. Columns are matched by
@@ -9,7 +9,6 @@
   Trim, Case and Numbers rules decide what counts as a difference. Quoted values with commas, quotes and line breaks
   are read correctly. Table Compare has its own Options page, and `.csv`, `.tsv`, `.tab` and `.psv` files now open in
   it (switch that off in Options to keep using Text Compare). A mod can choose the tool with `"tool": "table"`.
-
 * A file can be compared when the other one does not exist: the missing side shows as empty and is never written.
   Open the two paths from the command line, an Auto-saved entry or a saved session.
 * Options > General can export, import and restore the settings. An imported file cannot switch on mod programs or
