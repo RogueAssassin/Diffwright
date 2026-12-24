@@ -367,9 +367,9 @@ pub fn run(left: &Path, right: &Path, items: &[Item], backup: Option<&Path>) -> 
     report
 }
 
-/// A new, empty-named folder for this run's backups.
-pub fn backup_dir() -> Option<PathBuf> {
-    Some(crate::settings::config_dir()?.join("sync-backup").join(crate::settings::now_secs().to_string()))
+/// The folder for this run's backups, under the backup folder chosen in Options.
+pub fn backup_dir(chosen: &str) -> Option<PathBuf> {
+    Some(crate::backup::root(chosen)?.join(format!("sync-{}", crate::settings::now_secs())))
 }
 
 #[cfg(test)]

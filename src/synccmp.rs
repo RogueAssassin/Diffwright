@@ -16,7 +16,9 @@ pub struct SyncTab {
     pub right: String,
     mode: Mode,
     contents: bool,
-    backup: bool,
+    /// "Keep backups" as ticked in this tab; until then the choice in Options.
+    backup: Option<bool>,
+    policy: crate::settings::Backups,
     /// The folders of the last scan; a sync acts on these, not on a half-typed path.
     scanned: Option<(PathBuf, PathBuf)>,
     trees: Option<sync::Trees>,
@@ -36,7 +38,8 @@ impl SyncTab {
             right: right.into(),
             mode: Mode::UpdateBoth,
             contents: false,
-            backup: true,
+            backup: None,
+            policy: Default::default(),
             scanned: None,
             trees: None,
             items: Vec::new(),
@@ -91,10 +94,14 @@ impl SyncTab {
         self.confirm = false;
     }
 
+    fn keeps(&self) -> bool {
+        self.backup.unwrap_or(self.policy.sync)
+    }
+
     fn start(&mut self) {
         let Some((l, r)) = self.scanned.clone() else { return };
-        let backup = if self.backup { sync::backup_dir() } else { None };
-        if self.backup && backup.is_none() {
+        let backup = if self.keeps() { sync::backup_dir(&self.policy.dir) } else { None };
+        if self.keeps() && backup.is_none() {
             self.status = "There is nowhere to keep backups: nothing was changed".into();
             return;
         }
@@ -232,7 +239,10 @@ impl SyncTab {
                     }
                 });
                 again |= ui.checkbox(&mut self.contents, "Compare contents").on_hover_text("Off: files of the same size and time count as the same").changed();
-                ui.checkbox(&mut self.backup, "Keep backups").on_hover_text("Copy whatever is replaced or deleted into the Diffwright settings folder first");
+                let mut keep = self.keeps();
+                if ui.checkbox(&mut keep, "Keep backups").on_hover_text("Copy whatever is replaced or deleted into the backup folder first (Options > Backups)").changed() {
+                    self.backup = Some(keep);
+                }
                 again |= ui.button("Preview").clicked();
                 let ready = self.rx.is_none() && self.items.iter().any(|i| i.1 && i.0.act != Act::Conflict);
                 if ui.add_enabled(ready, egui::Button::new("Sync…")).clicked() {
@@ -308,7 +318,7 @@ impl SyncTab {
         }
         let [r, l, d, _] = self.counts();
         // deleting with no backup kept is asked about whatever the setting
-        if !env.confirm.sync && (self.backup || d == 0) {
+        if !env.confirm.sync && (self.keeps() || d == 0) {
             self.confirm = false;
             self.start();
             return;
@@ -324,7 +334,7 @@ impl SyncTab {
             if d > 0 {
                 ui.label(RichText::new(format!("Delete {d} file(s) and folder(s).")).strong().color(env.pal.changed_band));
             }
-            ui.label(if self.backup { "Replaced and deleted files are kept as backups." } else { "No backups: what is replaced or deleted is gone for good." });
+            ui.label(if self.keeps() { "Replaced and deleted files are kept as backups." } else { "No backups: what is replaced or deleted is gone for good." });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 go = ui.button("Sync").clicked();

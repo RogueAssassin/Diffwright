@@ -87,6 +87,7 @@ pub struct TextTab {
     files: [String; 2],
     bom: [bool; 2],
     lossy: [bool; 2],
+    keep: crate::settings::Backups,
     /// The path given for this side does not exist: it shows as empty and cannot be edited.
     missing: [bool; 2],
     /// Auto-indent inserted lines; say how many lines a filtered view hides.
@@ -149,6 +150,7 @@ impl TextTab {
             files: Default::default(),
             bom: [false; 2],
             lossy: [false; 2],
+            keep: Default::default(),
             missing: [false; 2],
             auto_indent: true,
             filtered_counts: true,
@@ -606,6 +608,10 @@ impl TextTab {
             self.status = "Not saved: the file is not UTF-8 text".into();
             return;
         }
+        if let Err(e) = crate::backup::before(std::path::Path::new(path), self.keep.saves, &self.keep.dir) {
+            self.status = format!("Not saved: {e}");
+            return;
+        }
         match util::write_text_file(path, text, self.bom[side]) {
             Ok(()) => {
                 self.status = format!("Saved {}", util::file_name(path));
@@ -638,6 +644,7 @@ impl TextTab {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.keep = env.backups.clone();
         let mut changed_opts = false;
         let mut reload = false;
         let mut copy: Option<bool> = None;

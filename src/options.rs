@@ -27,6 +27,7 @@ impl App {
                     page_button(ui, &mut self.options_page, "general", "General");
                     page_button(ui, &mut self.options_page, "formats", "File Formats");
                     page_button(ui, &mut self.options_page, "confirm", "Confirmations");
+                    page_button(ui, &mut self.options_page, "backups", "Backups");
                     page_button(ui, &mut self.options_page, "mods", "Mods");
                     ui.add_space(8.0);
                     ui.label(RichText::new("Tools").size(11.5).color(self.theme.chrome_text));
@@ -209,6 +210,34 @@ impl App {
         ui.label(RichText::new("These always ask, as work would be lost: closing with unsaved changes, saving over a file that changed on disk, a sync that deletes with backups off, and a merge that leaves conflicts out.").size(11.5).color(muted));
     }
 
+    fn backups_page(&mut self, ui: &mut egui::Ui) {
+        let muted = self.theme.chrome_text;
+        ui.label(RichText::new("Backups").strong());
+        ui.label(RichText::new("Keep a copy first of:").color(muted));
+        let b = &mut self.settings.backups;
+        ui.checkbox(&mut b.saves, "A file saved over by Text Compare, Text Edit or Text Merge");
+        ui.checkbox(&mut b.folders, "Anything Folder Compare copies over or deletes");
+        ui.checkbox(&mut b.sync, "Anything a folder sync replaces or deletes (how a new sync starts out)");
+        ui.separator();
+        ui.label(RichText::new("Backup folder").strong());
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut b.dir).hint_text("In the Diffwright settings folder").desired_width(300.0));
+            if ui.button("Choose…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                    b.dir = p.display().to_string();
+                }
+            }
+            if ui.add_enabled(!b.dir.is_empty(), egui::Button::new("Use default")).clicked() {
+                b.dir.clear();
+            }
+        });
+        match crate::backup::root(&b.dir) {
+            Some(p) => ui.label(RichText::new(format!("Copies go to {}", p.display())).size(11.5).color(muted)),
+            None => ui.label(RichText::new("Type a full path. Until then, anything that needs a backup is left unchanged.").size(11.5).color(self.theme.warm)),
+        };
+        ui.label(RichText::new("Copies are never removed by Diffwright, so clear the folder out now and then.").size(11.5).color(muted));
+    }
+
     fn replace_settings(&mut self, settings: crate::settings::Settings) {
         self.settings = settings;
         self.home_sel = None;
@@ -279,6 +308,7 @@ impl App {
             "mods" => self.mods_page(ui),
             "formats" => self.formats_page(ui),
             "confirm" => self.confirm_page(ui),
+            "backups" => self.backups_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
                 ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");

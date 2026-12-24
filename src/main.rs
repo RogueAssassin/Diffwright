@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod about;
+mod backup;
 mod chrome;
 mod demo;
 mod diff;
@@ -147,6 +148,7 @@ pub struct Env {
     pub sessions: Vec<(String, Recent)>,
     pub recent_runs: Vec<Recent>,
     pub confirm: settings::Confirm,
+    pub backups: settings::Backups,
 }
 
 pub(crate) enum Body {
@@ -701,7 +703,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm };
+        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone() };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {

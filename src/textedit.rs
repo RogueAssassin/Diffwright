@@ -47,6 +47,7 @@ pub struct TextEditTab {
     cursor: usize,
     reload_armed: bool,
     overwrite_armed: bool,
+    keep: crate::settings::Backups,
     pending: Vec<Cmd>,
     cache: Option<(u64, LayoutJob)>,
 }
@@ -255,6 +256,10 @@ impl TextEditTab {
             self.status = "The file changed on disk since it was opened: save again to overwrite it".into();
             return;
         }
+        if let Err(e) = crate::backup::before(std::path::Path::new(&self.file), self.keep.saves, &self.keep.dir) {
+            self.status = format!("Not saved: {e}");
+            return;
+        }
         match util::write_text_file(&self.file, &self.bytes_to_write(), self.bom) {
             Ok(()) => {
                 self.saved = self.text.clone();
@@ -330,6 +335,7 @@ impl TextEditTab {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.keep = env.backups.clone();
         for cmd in std::mem::take(&mut self.pending) {
             match cmd {
                 Cmd::Save(false) => self.save(),

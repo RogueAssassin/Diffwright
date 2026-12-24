@@ -67,6 +67,7 @@ pub struct FolderTab {
     /// A copy over something that exists, waiting for a yes: (entry, to the right).
     pending_copy: Option<(usize, bool)>,
     ask: crate::settings::Confirm,
+    keep: crate::settings::Backups,
     name_filter: String,
     /// The folders of the last scan; copy and delete act on these, not on a half-typed path.
     scanned: [Option<PathBuf>; 2],
@@ -333,7 +334,7 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
 /// Copies a file or folder tree and returns how many links were skipped. Symbolic links and
 /// junctions are never followed or copied: following one could loop forever or copy data from
 /// outside the folder.
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
+pub(crate) fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
     let kind = fs::symlink_metadata(src)?.file_type();
     if kind.is_symlink() {
         return Ok(1);
@@ -381,6 +382,7 @@ impl FolderTab {
             pending_delete: None,
             pending_copy: None,
             ask: Default::default(),
+            keep: Default::default(),
             name_filter: String::new(),
             scanned: [None, None],
             pending: Vec::new(),
@@ -523,6 +525,10 @@ impl FolderTab {
             self.status = "Not copied: both sides are the same item, or one is inside the other".into();
             return;
         }
+        if let Err(err) = crate::backup::before(&dst, self.keep.folders, &self.keep.dir) {
+            self.status = format!("Not copied: {err}");
+            return;
+        }
         match copy_recursive(&src, &dst) {
             Ok(skipped) => {
                 self.status = if skipped == 0 {
@@ -542,6 +548,10 @@ impl FolderTab {
             self.status = "There is no folder on that side".into();
             return;
         };
+        if let Err(err) = crate::backup::before(&p, self.keep.folders, &self.keep.dir) {
+            self.status = format!("Not deleted: {err}");
+            return;
+        }
         let res = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
         match res {
             Ok(()) => {
@@ -588,6 +598,7 @@ impl FolderTab {
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
         self.ask = env.confirm;
+        self.keep = env.backups.clone();
         self.poll();
         if self.rx.is_some() {
             ui.ctx().request_repaint();
@@ -884,9 +895,10 @@ impl FolderTab {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ui.ctx(), |ui| {
                     ui.label(format!(
-                        "Permanently delete “{}” from the {} folder? This cannot be undone.",
+                        "Delete “{}” from the {} folder? {}",
                         name,
-                        if left { "left" } else { "right" }
+                        if left { "left" } else { "right" },
+                        if self.keep.folders { "A copy goes to the backup folder first." } else { "This cannot be undone." }
                     ));
                     ui.horizontal(|ui| {
                         if ui.button("Delete").clicked() {

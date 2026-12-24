@@ -46,6 +46,26 @@ impl Default for Confirm {
     }
 }
 
+/// What is kept before files are changed (Options > Backups).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Backups {
+    /// The old version of a file saved over by an editor or a merge.
+    pub saves: bool,
+    /// What Folder Compare copies over or deletes.
+    pub folders: bool,
+    /// How "Keep backups" starts out in a new Folder Sync.
+    pub sync: bool,
+    /// Where they go; empty for "backups" in the settings folder.
+    pub dir: String,
+}
+
+impl Default for Backups {
+    fn default() -> Self {
+        Self { saves: false, folders: false, sync: true, dir: String::new() }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -91,6 +111,7 @@ pub struct Settings {
     /// Tool, syntax and tab width per file type (Options > File Formats).
     pub formats: Vec<crate::formats::FileFormat>,
     pub confirm: Confirm,
+    pub backups: Backups,
 }
 
 impl Default for Settings {
@@ -127,6 +148,7 @@ impl Default for Settings {
             filtered_counts: true,
             formats: Vec::new(),
             confirm: Confirm::default(),
+            backups: Backups::default(),
         }
     }
 }
@@ -175,7 +197,7 @@ impl Settings {
     }
 
     /// Reads an exported file. A file is never able to switch on starting programs or going online:
-    /// those two keep their current value, as do the confirmations and the list of opened files.
+    /// those two keep their current value, as do the confirmations, the backup choices and the list of opened files.
     pub fn import_from(&self, path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -187,6 +209,7 @@ impl Settings {
         new.allow_mod_programs = self.allow_mod_programs;
         new.check_updates = self.check_updates;
         new.confirm = self.confirm;
+        new.backups = self.backups.clone();
         new.recent = self.recent.clone();
         Ok(new)
     }
@@ -218,7 +241,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("s.json");
         let recent = Recent { kind: "text".into(), left: "a".into(), right: "b".into(), ..Default::default() };
-        let theirs = Settings { font_size: 18.0, allow_mod_programs: true, check_updates: true, recent: vec![recent.clone()], confirm: Confirm { delete: false, ..Default::default() }, ..Default::default() };
+        let theirs = Settings { font_size: 18.0, allow_mod_programs: true, check_updates: true, recent: vec![recent.clone()], confirm: Confirm { delete: false, ..Default::default() }, backups: Backups { sync: false, dir: "/elsewhere".into(), ..Default::default() }, ..Default::default() };
         theirs.export_to(&file).unwrap();
         assert!(!std::fs::read_to_string(&file).unwrap().contains("\"left\""));
 
@@ -227,6 +250,7 @@ mod tests {
         assert_eq!(got.font_size, 18.0);
         assert!(!got.allow_mod_programs && !got.check_updates);
         assert!(got.confirm.delete, "a file cannot switch a confirmation off");
+        assert_eq!(got.backups, Backups::default(), "a file cannot change what is backed up, or where");
         assert_eq!(got.recent.len(), 1);
         assert_eq!(got.restored().font_size, 14.0);
         assert_eq!(got.restored().recent.len(), 1);

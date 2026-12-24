@@ -26,6 +26,7 @@ pub struct MergeTab {
     status: String,
     /// An input was not UTF-8, so the result must not be written.
     lossy: bool,
+    keep: crate::settings::Backups,
     /// How far the three panes are scrolled to the right, in points.
     hscroll: f32,
 }
@@ -56,6 +57,7 @@ impl MergeTab {
             chunks: vec![],
             status: String::new(),
             lossy: false,
+            keep: Default::default(),
             hscroll: 0.0,
         };
         t.reload();
@@ -172,6 +174,7 @@ impl MergeTab {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.keep = env.backups.clone();
         let mut reload = false;
         let mut take_all: Option<Choice> = None;
         let mut save = false;
@@ -409,9 +412,12 @@ impl MergeTab {
         if save && self.lossy {
             self.status = "Not saved: an input file is not UTF-8 text".into();
         } else if save {
-            match std::fs::write(&self.out_path, self.output()) {
-                Ok(()) => self.status = "Saved merged result".into(),
-                Err(e) => self.status = format!("Could not save: {e}"),
+            match crate::backup::before(std::path::Path::new(&self.out_path), self.keep.saves, &self.keep.dir) {
+                Err(e) => self.status = format!("Not saved: {e}"),
+                Ok(_) => match std::fs::write(&self.out_path, self.output()) {
+                    Ok(()) => self.status = "Saved merged result".into(),
+                    Err(e) => self.status = format!("Could not save: {e}"),
+                },
             }
         }
         if reload {
