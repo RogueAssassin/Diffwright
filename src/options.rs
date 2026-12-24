@@ -111,7 +111,7 @@ impl App {
         ui.label(RichText::new("File Formats").strong());
         ui.label(RichText::new("Choose how files of a type open. The first row that lists an extension wins, over mods and the built-in choice. Changes apply to comparisons opened or reloaded from now on.").color(muted));
         ui.add_space(6.0);
-        const TOOLS: [(&str, &str); 5] = [("", "Automatic"), ("text", "Text"), ("table", "Table"), ("hex", "Hex"), ("image", "Picture")];
+        const TOOLS: [(&str, &str); 6] = [("", "Automatic"), ("text", "Text"), ("table", "Table"), ("hex", "Hex"), ("image", "Picture"), ("version", "Version")];
         const SYNTAX: [(&str, &str); 7] = [("", "Automatic"), ("plain", "Plain text"), ("rust", "Rust"), ("c-like", "C-like"), ("python", "Python"), ("script", "Script"), ("json", "JSON")];
         let combo = |ui: &mut egui::Ui, id: (&str, usize), value: &mut String, choices: &[(&str, &str)]| {
             let shown = choices.iter().find(|c| c.0 == value.as_str()).map_or(value.as_str(), |c| c.1).to_string();

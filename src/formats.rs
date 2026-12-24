@@ -14,7 +14,7 @@ pub const DEFAULT_TAB: usize = 4;
 pub struct FileFormat {
     /// Extensions separated by commas or spaces, such as "cs, csproj".
     pub extensions: String,
-    /// "text", "hex", "image" or "table"; empty chooses automatically.
+    /// "text", "hex", "image", "table" or "version"; empty chooses automatically.
     pub tool: String,
     /// A name `mods::lang_name` knows; empty chooses automatically.
     pub syntax: String,

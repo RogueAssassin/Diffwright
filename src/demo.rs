@@ -140,6 +140,16 @@ pub fn make_merge_folders() -> [String; 3] {
     dirs.map(|d| d.to_string_lossy().into_owned())
 }
 
+/// Made-up details of two builds of a library, for the Version Compare sample.
+pub fn version_pair() -> (crate::version::Details, crate::version::Details) {
+    let build = |version: &str, stamp: &str, size: &str| {
+        [("File version number", version), ("Product version number", version), ("CompanyName", "Example Co"), ("FileDescription", "Sample library"), ("OriginalFilename", "sample.dll"), ("Processor", "x64, 64-bit"), ("Type", "Library (DLL)"), ("Header time stamp (UTC)", stamp), ("Size in bytes", size)]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec()
+    };
+    (build("1.4.0.0", "2026-03-02 09:15", "182272"), build("1.5.0.0", "2026-06-18 16:40", "190464"))
+}
+
 pub fn hex_pair() -> (Vec<u8>, Vec<u8>) {
     let a: Vec<u8> = (0..600u32).map(|i| ((i * 7 + 3) % 251) as u8).collect();
     let mut b = a.clone();

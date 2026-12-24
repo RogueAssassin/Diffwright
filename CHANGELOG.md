@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* New tool: Version Compare. The version details of two programs or libraries (.exe, .dll, .sys) side by side:
+  version numbers, company, description, processor, header time stamp and whether a signature is present (it is not
+  verified). The files are only read, so it works on Windows, macOS and Linux. Choose it for a file type in File
+  Formats if you want those files to open in it.
+
 ## 1.9.0
 
 * New tool: Folder Merge. Combine two folders that changed from a common original into a new, empty folder. Changes

@@ -7,7 +7,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifie
 
 const MENU_W: f32 = 250.0;
 
-pub const KINDS: [(Kind, &str, &str); 9] = [
+pub const KINDS: [(Kind, &str, &str); 10] = [
     (Kind::Text, "Text Compare", "Side-by-side lines, in-line highlights, copy and edit"),
     (Kind::Folder, "Folder Compare", "Two folder trees; copy, delete and open differences"),
     (Kind::Hex, "Hex Compare", "The exact bytes that differ in any file"),
@@ -17,6 +17,7 @@ pub const KINDS: [(Kind, &str, &str); 9] = [
     (Kind::Edit, "Text Edit", "Open and edit one text file"),
     (Kind::Sync, "Folder Sync", "Bring two folders in line, after a preview"),
     (Kind::FolderMerge, "Folder Merge", "Merge two folders against their common original"),
+    (Kind::Version, "Version Compare", "Version details of two programs or libraries"),
 ];
 
 /// Every command with a key: the keys, the command and how the menu shows them.
@@ -61,9 +62,9 @@ pub fn applies(id: &str, kind: Option<Kind>) -> bool {
         "save_left" | "save_right" | "find" | "find_next" | "find_prev" | "goto_line" => matches!(kind, Some(Text | Edit)),
         "edit_mode" | "undo" | "redo" => kind == Some(Text),
         "copy_right" | "copy_left" => matches!(kind, Some(Text | Folder)),
-        "diffs_only" => matches!(kind, Some(Text | Table)),
+        "diffs_only" => matches!(kind, Some(Text | Table | Version)),
         "next" | "prev" => matches!(kind, Some(Text | Hex | Table)),
-        "swap" => matches!(kind, Some(Text | Folder | Hex | Image | Table | Sync | FolderMerge)),
+        "swap" => matches!(kind, Some(Text | Folder | Hex | Image | Table | Sync | FolderMerge | Version)),
         "reload" | "close_tab" => kind.is_some(),
         _ => true,
     }
@@ -110,6 +111,7 @@ impl App {
             "new_edit" => self.handle(Action::New(Kind::Edit)),
             "new_sync" => self.handle(Action::New(Kind::Sync)),
             "new_foldermerge" => self.handle(Action::New(Kind::FolderMerge)),
+            "new_version" => self.handle(Action::New(Kind::Version)),
             "open_files" => {
                 if let Some(f) = rfd::FileDialog::new().set_title("Pick two files to compare").pick_files() {
                     self.take_paths(f.iter().map(|p| p.to_string_lossy().into_owned()).collect());

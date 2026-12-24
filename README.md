@@ -30,6 +30,7 @@ A free, open-source file and folder comparison tool, written in Rust. No account
 | **Folder sync** | Update one or both folders, or mirror one onto the other, after a preview; replaced and deleted files are backed up |
 | **Folder merge** | Two folders changed from a common original, merged into a new folder without touching the inputs |
 | **Text edit** | One file with syntax colours, line numbers, find and go to line; keeps its line ends and byte order mark |
+| **Versions** | Version numbers, company, description and processor of two .exe or .dll files, side by side |
 
 Also: Graphite dark and light themes, tabs, an information panel for the current comparison,
 drag-and-drop, recent comparisons, file formats (tool, syntax and tab width per extension), and an Explorer right-click menu with **Open with Diffwright** and **Select Left Side**, then **Compare with <name>** on the other item.
