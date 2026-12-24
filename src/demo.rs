@@ -160,6 +160,10 @@ pub fn media_pair() -> (crate::version::Details, crate::version::Details) {
     (rip("Morning Light", "2024", "Mpeg", "192 kbps", "5308416"), rip("Morning Light (Remastered)", "2026", "Flac", "914 kbps", "25272320"))
 }
 
+/// Two made-up registry exports, for the Registry Compare sample.
+pub const REG_LEFT: &str = "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Example App]\n\"InstallDir\"=\"C:\\\\Program Files\\\\Example\"\n\"Version\"=\"1.4\"\n\"AutoUpdate\"=dword:00000001\n\n[HKEY_CURRENT_USER\\Software\\Example App\\Window]\n\"Width\"=dword:00000400\n\"Height\"=dword:00000300\n";
+pub const REG_RIGHT: &str = "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Example App]\n\"InstallDir\"=\"C:\\\\Program Files\\\\Example\"\n\"Version\"=\"1.5\"\n\"AutoUpdate\"=dword:00000000\n\"Theme\"=\"dark\"\n\n[HKEY_CURRENT_USER\\Software\\Example App\\Recent]\n\"File1\"=\"report.txt\"\n";
+
 pub fn hex_pair() -> (Vec<u8>, Vec<u8>) {
     let a: Vec<u8> = (0..600u32).map(|i| ((i * 7 + 3) % 251) as u8).collect();
     let mut b = a.clone();

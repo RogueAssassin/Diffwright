@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* New tool: Registry Compare. Two .reg files, or two registry keys typed as HKCU\Software\... on Windows, compared
+  value by value, with a differences-only view. Nothing is written to the registry: a key is read by exporting it to
+  a temporary file that is deleted straight away.
 * New tool: Media Compare. Tags and properties of two audio files (MP3, FLAC, M4A, Ogg, WAV and others) side by
   side: title, artist, album, length, bit rate, sample rate and more. For pictures it shows format and pixel size.
   Video files show only their sound and tags. Reading audio uses the lofty library.

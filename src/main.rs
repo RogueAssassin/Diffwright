@@ -24,6 +24,8 @@ mod sync;
 mod foldermerge;
 mod version;
 mod media;
+mod registry;
+mod regcmp;
 mod versioncmp;
 mod mergedir;
 mod synccmp;
@@ -56,6 +58,7 @@ pub enum Kind {
     FolderMerge,
     Version,
     Media,
+    Registry,
 }
 
 impl Kind {
@@ -72,6 +75,7 @@ impl Kind {
             Kind::FolderMerge => "foldermerge",
             Kind::Version => "version",
             Kind::Media => "media",
+            Kind::Registry => "registry",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -87,6 +91,7 @@ impl Kind {
             "foldermerge" => Kind::FolderMerge,
             "version" => Kind::Version,
             "media" => Kind::Media,
+            "registry" => Kind::Registry,
             _ => return None,
         })
     }
@@ -155,6 +160,7 @@ pub(crate) enum Body {
     Sync(Box<synccmp::SyncTab>),
     FolderMerge(Box<mergedir::MergeDirTab>),
     Version(Box<versioncmp::VersionTab>),
+    Registry(Box<regcmp::RegistryTab>),
 }
 
 impl Body {
@@ -171,6 +177,7 @@ impl Body {
             Body::Sync(_) => Kind::Sync,
             Body::FolderMerge(_) => Kind::FolderMerge,
             Body::Version(t) => if t.media { Kind::Media } else { Kind::Version },
+            Body::Registry(_) => Kind::Registry,
         })
     }
 
@@ -191,6 +198,7 @@ impl Body {
             Body::Sync(t) => t.info(),
             Body::FolderMerge(t) => t.info(),
             Body::Version(t) => t.info(),
+            Body::Registry(t) => t.info(),
         }
     }
 
@@ -208,6 +216,7 @@ impl Body {
             Body::Sync(t) => (t.left.clone(), t.right.clone()),
             Body::FolderMerge(t) => (t.left.clone(), t.right.clone()),
             Body::Version(t) => (t.left_path.clone(), t.right_path.clone()),
+            Body::Registry(t) => (t.left.clone(), t.right.clone()),
         })
     }
 
@@ -233,6 +242,7 @@ impl Body {
             Body::Sync(t) => t.status_line(),
             Body::FolderMerge(t) => t.status_line(),
             Body::Version(t) => t.status_line(),
+            Body::Registry(t) => t.status_line(),
         }
     }
 
@@ -251,6 +261,7 @@ impl Body {
             Body::Sync(t) => (&t.left, &t.right, None),
             Body::FolderMerge(t) => (&t.left, &t.right, Some(&t.base)),
             Body::Version(t) => (&t.left_path, &t.right_path, None),
+            Body::Registry(t) => (&t.left, &t.right, None),
         };
         (!left.is_empty() || !right.is_empty()).then(|| Recent {
             kind: self.kind().map(Kind::key).unwrap_or_default().into(),
@@ -281,6 +292,7 @@ impl Tab {
             Body::Sync(t) => t.title(),
             Body::FolderMerge(t) => t.title(),
             Body::Version(t) => t.title(),
+            Body::Registry(t) => t.title(),
         }
     }
 }
@@ -537,6 +549,7 @@ impl App {
             Kind::FolderMerge => Body::FolderMerge(Box::new(mergedir::MergeDirTab::new("", l, r))),
             Kind::Version => Body::Version(Box::new(versioncmp::VersionTab::new(l, r, false))),
             Kind::Media => Body::Version(Box::new(versioncmp::VersionTab::new(l, r, true))),
+            Kind::Registry => Body::Registry(Box::new(regcmp::RegistryTab::new(l, r))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
@@ -564,6 +577,7 @@ impl App {
                     "image" => Kind::Image,
                     "version" => Kind::Version,
                     "media" => Kind::Media,
+                    "registry" => Kind::Registry,
                     "table" => Kind::Table,
                     _ => Kind::Text,
                 }
@@ -616,6 +630,7 @@ impl App {
                 let (l, r) = demo::media_pair();
                 Body::Version(Box::new(versioncmp::VersionTab::from_details(l, r, true)))
             }
+            Kind::Registry => Body::Registry(Box::new(regcmp::RegistryTab::from_text(demo::REG_LEFT, demo::REG_RIGHT))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };
         self.push(body);
@@ -671,6 +686,7 @@ impl App {
             Body::Sync(t) => t.command(cmd),
             Body::FolderMerge(t) => t.command(cmd),
             Body::Version(t) => t.command(cmd),
+            Body::Registry(t) => t.command(cmd),
         }
     }
 
@@ -702,6 +718,7 @@ impl App {
                 Body::Sync(t) => t.ui(ui, &env, actions),
                 Body::FolderMerge(t) => t.ui(ui, &env, actions),
                 Body::Version(t) => t.ui(ui, &env, actions),
+                Body::Registry(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });

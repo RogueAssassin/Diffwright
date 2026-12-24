@@ -24,6 +24,7 @@ fn kind_badge(kind: Option<Kind>) -> (&'static str, Color32) {
         Some(Kind::FolderMerge) => ("DM", rgb(0x9a, 0x6a, 0x2a)),
         Some(Kind::Version) => ("VER", rgb(0x4a, 0x54, 0x6a)),
         Some(Kind::Media) => ("MED", rgb(0xb0, 0x4a, 0x7a)),
+        Some(Kind::Registry) => ("REG", rgb(0x3a, 0x8f, 0x9a)),
         None => ("DW", rgb(0x5b, 0x66, 0x86)),
     }
 }
