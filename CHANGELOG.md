@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0
 
 * Comparisons now use the full window width: the icon strip and side bar start hidden, also on existing installs.
   Ctrl+B or View > Side Bar brings them back.
