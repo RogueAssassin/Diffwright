@@ -82,7 +82,8 @@ pub struct Settings {
     pub folder: crate::foldercmp::FolderOpts,
     pub recent: Vec<Recent>,
     pub sessions: Vec<Session>,
-    pub show_sidebar: bool,
+    /// The icon rail and side bar. Off to start with, so that comparisons get the whole width.
+    pub side_bar: bool,
     pub show_info: bool,
     /// Ask GitHub for a newer release when the program starts. Off by default: it is the only network use.
     pub check_updates: bool,
@@ -134,7 +135,7 @@ impl Default for Settings {
             folder: Default::default(),
             recent: Vec::new(),
             sessions: Vec::new(),
-            show_sidebar: true,
+            side_bar: false,
             show_info: true,
             check_updates: false,
             record_recent: true,

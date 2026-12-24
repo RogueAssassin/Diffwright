@@ -135,11 +135,11 @@ impl App {
             "prev" => self.command(Cmd::Prev),
             "reload" => self.command(Cmd::Reload),
             "home" => self.active = 0,
-            "sidebar" => self.settings.show_sidebar = !self.settings.show_sidebar,
+            "sidebar" => self.settings.side_bar = !self.settings.side_bar,
             "info" => {
                 // the information panel lives in the side bar
-                self.settings.show_info = !(self.settings.show_info && self.settings.show_sidebar);
-                self.settings.show_sidebar |= self.settings.show_info;
+                self.settings.show_info = !(self.settings.show_info && self.settings.side_bar);
+                self.settings.side_bar |= self.settings.show_info;
             }
             "line_numbers" => self.settings.show_line_numbers = !self.settings.show_line_numbers,
             "full_screen" => {
@@ -284,7 +284,7 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 ui.set_min_width(MENU_W);
-                check(ui, "Side Bar", s.show_sidebar, "sidebar");
+                check(ui, "Side Bar", s.side_bar, "sidebar");
                 check(ui, "Information Panel", s.show_info, "info");
                 check(ui, "Line Numbers", s.show_line_numbers, "line_numbers");
                 check(ui, "Log Pane", s.show_log, "log");
@@ -384,8 +384,8 @@ impl App {
         ui.add_space(6.0);
         let s = &self.settings;
         let buttons = [
-            (Icon::Compare, "sidebar", "Side bar", s.show_sidebar),
-            (Icon::Info, "info", "Information panel", s.show_sidebar && s.show_info),
+            (Icon::Compare, "sidebar", "Side bar", s.side_bar),
+            (Icon::Info, "info", "Information panel", s.side_bar && s.show_info),
             (Icon::Home, "home", "Home", self.active == 0),
         ];
         for (icon, id, tip, on) in buttons {
@@ -614,8 +614,10 @@ impl App {
         if self.kind() == Some(Kind::Folder) && self.settings.show_log {
             Panel::bottom("log").resizable(true).default_size(86.0).size_range(40.0..=320.0).frame(fill(t.chrome, 8, 2)).show(ui, |ui| self.log_pane(ui));
         }
-        Panel::left("rail").exact_size(chrome::RAIL_W).resizable(false).frame(fill(t.rail, 0, 0)).show_separator_line(false).show(ui, |ui| self.rail(ui));
-        if self.settings.show_sidebar && self.active != 0 {
+        if self.settings.side_bar {
+            Panel::left("rail").exact_size(chrome::RAIL_W).resizable(false).frame(fill(t.rail, 0, 0)).show_separator_line(false).show(ui, |ui| self.rail(ui));
+        }
+        if self.settings.side_bar && self.active != 0 {
             Panel::left("sidebar").resizable(true).default_size(240.0).size_range(180.0..=460.0).frame(fill(t.sidebar, 8, 4)).show_separator_line(false).show(ui, |ui| self.sidebar(ui));
         }
         Panel::top("tabs").frame(fill(t.chrome, 0, 0)).show_separator_line(false).show(ui, |ui| self.tab_bar(ui));

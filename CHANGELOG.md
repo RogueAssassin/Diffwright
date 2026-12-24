@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* Comparisons now use the full window width: the icon strip and side bar start hidden, also on existing installs.
+  Ctrl+B or View > Side Bar brings them back.
+
 ## 1.13.0
 
 * Text Compare colors differences by how much they matter: the characters that differ are red, and spacing at the
