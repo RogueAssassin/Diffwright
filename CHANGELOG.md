@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 * New tool: Folder Merge. Combine two folders that changed from a common original into a new, empty folder. Changes
   on one side are taken, text changed on both sides is merged when it can be, and conflicts are listed for you to
