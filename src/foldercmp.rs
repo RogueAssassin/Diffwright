@@ -352,7 +352,7 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
 }
 
 /// True when copying one onto the other would destroy data: the same file, or one inside the other.
-fn overlaps(a: &Path, b: &Path) -> bool {
+pub(crate) fn overlaps(a: &Path, b: &Path) -> bool {
     // the target may not exist yet, so resolve its nearest existing parent
     let real = |p: &Path| {
         p.ancestors()

@@ -20,6 +20,8 @@ mod table;
 mod tablecmp;
 mod textcmp;
 mod textedit;
+mod sync;
+mod synccmp;
 mod options;
 mod tools;
 mod update;
@@ -45,6 +47,7 @@ pub enum Kind {
     Merge,
     Table,
     Edit,
+    Sync,
 }
 
 impl Kind {
@@ -57,6 +60,7 @@ impl Kind {
             Kind::Merge => "merge",
             Kind::Table => "table",
             Kind::Edit => "edit",
+            Kind::Sync => "sync",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -68,6 +72,7 @@ impl Kind {
             "merge" => Kind::Merge,
             "table" => Kind::Table,
             "edit" => Kind::Edit,
+            "sync" => Kind::Sync,
             _ => return None,
         })
     }
@@ -133,6 +138,7 @@ pub(crate) enum Body {
     Merge(Box<mergecmp::MergeTab>),
     Table(Box<tablecmp::TableTab>),
     Edit(Box<textedit::TextEditTab>),
+    Sync(Box<synccmp::SyncTab>),
 }
 
 impl Body {
@@ -146,11 +152,12 @@ impl Body {
             Body::Merge(_) => Kind::Merge,
             Body::Table(_) => Kind::Table,
             Body::Edit(_) => Kind::Edit,
+            Body::Sync(_) => Kind::Sync,
         })
     }
 
     pub(crate) fn unsaved(&self) -> bool {
-        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty())
+        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty()) || matches!(self, Body::Sync(t) if t.busy())
     }
 
     pub(crate) fn info(&self) -> Info {
@@ -163,6 +170,7 @@ impl Body {
             Body::Merge(t) => t.info(),
             Body::Table(t) => t.info(),
             Body::Edit(t) => t.info(),
+            Body::Sync(t) => t.info(),
         }
     }
 
@@ -177,6 +185,7 @@ impl Body {
             Body::Merge(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Table(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Edit(t) => (t.file.clone(), String::new()),
+            Body::Sync(t) => (t.left.clone(), t.right.clone()),
         })
     }
 
@@ -199,6 +208,7 @@ impl Body {
             Body::Merge(t) => t.status_line(),
             Body::Table(t) => t.status_line(),
             Body::Edit(t) => t.status_line(),
+            Body::Sync(t) => t.status_line(),
         }
     }
 
@@ -214,6 +224,7 @@ impl Body {
             Body::Merge(t) => (&t.left_path, &t.right_path, Some(&t.base_path)),
             Body::Table(t) => (&t.left_path, &t.right_path, None),
             Body::Edit(t) => (&t.file, &none, None),
+            Body::Sync(t) => (&t.left, &t.right, None),
         };
         (!left.is_empty() || !right.is_empty()).then(|| Recent {
             kind: self.kind().map(Kind::key).unwrap_or_default().into(),
@@ -241,6 +252,7 @@ impl Tab {
             Body::Merge(t) => t.title(),
             Body::Table(t) => t.title(),
             Body::Edit(t) => t.title(),
+            Body::Sync(t) => t.title(),
         }
     }
 }
@@ -493,6 +505,7 @@ impl App {
             Kind::Image => Body::Image(Box::new(imagecmp::ImageTab::new(l, r))),
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
             Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::new(l))),
+            Kind::Sync => Body::Sync(Box::new(synccmp::SyncTab::new(l, r))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
@@ -554,6 +567,10 @@ impl App {
             }
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::from_text(demo::BASE_CODE, demo::LEFT_CODE, demo::MERGE_RIGHT))),
             Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::from_text(demo::LEFT_CODE))),
+            Kind::Sync => {
+                let (l, r) = demo::make_folders();
+                Body::Sync(Box::new(synccmp::SyncTab::new(&l, &r)))
+            }
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };
         self.push(body);
@@ -604,6 +621,7 @@ impl App {
             Body::Merge(t) => t.command(cmd),
             Body::Table(t) => t.command(cmd),
             Body::Edit(t) => t.command(cmd),
+            Body::Sync(t) => t.command(cmd),
         }
     }
 
@@ -632,6 +650,7 @@ impl App {
                 Body::Merge(t) => t.ui(ui, &env, actions),
                 Body::Table(t) => t.ui(ui, &env, actions),
                 Body::Edit(t) => t.ui(ui, &env, actions),
+                Body::Sync(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });

@@ -26,7 +26,7 @@ const fn c(r: u8, g: u8, b: u8) -> Color32 {
 pub const TOOLS: [Tool; 12] = [
     Tool { id: "folder", title: "Folder Compare", desc: "Two folder trees; copy, delete and open differences", abbr: "DIR", color: c(0x86, 0x64, 0x1c), kind: Some(Kind::Folder), planned: "" },
     Tool { id: "folder_merge", title: "Folder Merge", desc: "Merge two folders against a common ancestor", abbr: "DM", color: c(0x9a, 0x6a, 0x2a), kind: None, planned: "Stage 3, last: it builds on Folder Sync" },
-    Tool { id: "folder_sync", title: "Folder Sync", desc: "Bring two folders in line: update both, mirror or one way", abbr: "SYN", color: c(0x2f, 0x7f, 0xa5), kind: None, planned: "Stage 3" },
+    Tool { id: "folder_sync", title: "Folder Sync", desc: "Bring two folders in line: update both, mirror or one way", abbr: "SYN", color: c(0x2f, 0x7f, 0xa5), kind: Some(Kind::Sync), planned: "" },
     Tool { id: "text", title: "Text Compare", desc: "Side-by-side lines, in-line highlights, copy and edit", abbr: "TXT", color: c(0x2f, 0x6f, 0xb5), kind: Some(Kind::Text), planned: "" },
     Tool { id: "merge", title: "Text Merge", desc: "Two edits of one original, with conflicts to resolve", abbr: "3W", color: c(0x3b, 0x7a, 0x45), kind: Some(Kind::Merge), planned: "" },
     Tool { id: "text_edit", title: "Text Edit", desc: "Open and edit one text file with the same colours and search", abbr: "EDT", color: c(0xb0, 0x5a, 0x2f), kind: Some(Kind::Edit), planned: "" },
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_listed_once_and_ids_are_unique() {
-        for k in [Kind::Text, Kind::Folder, Kind::Hex, Kind::Image, Kind::Merge, Kind::Table, Kind::Edit] {
+        for k in [Kind::Text, Kind::Folder, Kind::Hex, Kind::Image, Kind::Merge, Kind::Table, Kind::Edit, Kind::Sync] {
             assert_eq!(TOOLS.iter().filter(|t| t.kind == Some(k)).count(), 1, "{k:?}");
         }
         for (i, t) in TOOLS.iter().enumerate() {

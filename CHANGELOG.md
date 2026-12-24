@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* New tool: Folder Sync. Update both ways, one way, or mirror one folder onto the other. A preview lists every copy
+  and deletion, each can be unticked, and nothing changes until you confirm. Replaced and deleted files are kept in
+  the settings folder (sync-backup) unless you switch that off. Links and junctions are left alone, and a file that
+  changed since the preview is skipped.
 * New tool: Text Edit. Open or create one text file, with syntax colours, line numbers, find and go to line. The
   byte order mark and Windows line ends are kept, a file that is not UTF-8 is view-only, and saving over a file that
   changed on disk asks first. Files up to 5 MB.

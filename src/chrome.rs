@@ -20,6 +20,7 @@ fn kind_badge(kind: Option<Kind>) -> (&'static str, Color32) {
         Some(Kind::Merge) => ("3W", rgb(0x3b, 0x7a, 0x45)),
         Some(Kind::Table) => ("TBL", rgb(0x6a, 0x5f, 0xa8)),
         Some(Kind::Edit) => ("EDT", rgb(0xb0, 0x5a, 0x2f)),
+        Some(Kind::Sync) => ("SYN", rgb(0x2f, 0x7f, 0xa5)),
         None => ("DW", rgb(0x5b, 0x66, 0x86)),
     }
 }

@@ -7,7 +7,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifie
 
 const MENU_W: f32 = 250.0;
 
-pub const KINDS: [(Kind, &str, &str); 7] = [
+pub const KINDS: [(Kind, &str, &str); 8] = [
     (Kind::Text, "Text Compare", "Side-by-side lines, in-line highlights, copy and edit"),
     (Kind::Folder, "Folder Compare", "Two folder trees; copy, delete and open differences"),
     (Kind::Hex, "Hex Compare", "The exact bytes that differ in any file"),
@@ -15,6 +15,7 @@ pub const KINDS: [(Kind, &str, &str); 7] = [
     (Kind::Merge, "Text Merge", "Two edits of one original, with conflicts to resolve"),
     (Kind::Table, "Table Compare", "CSV and other delimited tables, cell by cell"),
     (Kind::Edit, "Text Edit", "Open and edit one text file"),
+    (Kind::Sync, "Folder Sync", "Bring two folders in line, after a preview"),
 ];
 
 /// Every command with a key: the keys, the command and how the menu shows them.
@@ -61,7 +62,7 @@ pub fn applies(id: &str, kind: Option<Kind>) -> bool {
         "copy_right" | "copy_left" => matches!(kind, Some(Text | Folder)),
         "diffs_only" => matches!(kind, Some(Text | Table)),
         "next" | "prev" => matches!(kind, Some(Text | Hex | Table)),
-        "swap" => matches!(kind, Some(Text | Folder | Hex | Image | Table)),
+        "swap" => matches!(kind, Some(Text | Folder | Hex | Image | Table | Sync)),
         "reload" | "close_tab" => kind.is_some(),
         _ => true,
     }
@@ -106,6 +107,7 @@ impl App {
             "new_merge" => self.handle(Action::New(Kind::Merge)),
             "new_table" => self.handle(Action::New(Kind::Table)),
             "new_edit" => self.handle(Action::New(Kind::Edit)),
+            "new_sync" => self.handle(Action::New(Kind::Sync)),
             "open_files" => {
                 if let Some(f) = rfd::FileDialog::new().set_title("Pick two files to compare").pick_files() {
                     self.take_paths(f.iter().map(|p| p.to_string_lossy().into_owned()).collect());
@@ -594,8 +596,8 @@ impl App {
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
         egui::Window::new("Unsaved changes").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             ui.label(match pending {
-                Some(_) => "This comparison has changes that are not saved. Close it and lose them?",
-                None => "Some comparisons have changes that are not saved. Exit and lose them?",
+                Some(_) => "This tab has unsaved changes or a sync still running. Close it anyway?",
+                None => "Some tabs have unsaved changes or a sync still running. Exit anyway?",
             });
             ui.horizontal(|ui| {
                 go = ui.button("Discard changes").clicked();
