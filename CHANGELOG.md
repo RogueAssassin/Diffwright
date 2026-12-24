@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0
 
 * Text Compare colors differences by how much they matter: the characters that differ are red, and spacing at the
   ends of lines and added blank lines are minor differences, shown in blue. Minor differences can still be stepped
