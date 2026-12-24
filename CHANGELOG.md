@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.12.0
 
 * Options > Backups: keep a copy of files before an editor or merge saves over them, or before Folder Compare copies
   over or deletes something, and choose the folder the copies go to. Folder Sync keeps its backups there too (it used
