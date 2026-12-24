@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
 
 * New tool: Registry Compare. Two .reg files, or two registry keys typed as HKCU\Software\... on Windows, compared
   value by value, with a differences-only view. Nothing is written to the registry: a key is read by exporting it to
