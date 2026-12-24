@@ -27,11 +27,20 @@ pub fn before(path: &Path, on: bool, chosen: &str) -> Result<Option<PathBuf>, St
 }
 
 fn keep(path: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
-    match fs::symlink_metadata(path) {
+    // a save goes through a link, so what it points to is what has to be kept
+    let real = match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
-        Ok(m) if m.is_dir() && inside(root, path) => return Err(io::Error::other("the backup folder is inside this folder")),
-        Ok(_) => {}
+        Ok(m) if m.file_type().is_symlink() => match fs::canonicalize(path) {
+            Ok(target) => target,
+            // a link to nothing holds nothing to keep
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        },
+        Ok(_) => path.to_path_buf(),
+    };
+    if real.is_dir() && inside(root, &real) {
+        return Err(io::Error::other("the backup folder is inside this folder"));
     }
     let name = path.file_name().ok_or_else(|| io::Error::other("no file name"))?;
     fs::create_dir_all(root)?;
@@ -46,11 +55,30 @@ fn keep(path: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
         }
     };
     let to = dir.join(name);
-    crate::foldercmp::copy_recursive(path, &to)?;
+    let skipped = crate::foldercmp::copy_recursive(&real, &to)?;
     // an item that is itself called where.txt keeps its name
     let note = if name.eq_ignore_ascii_case("where.txt") { "came-from.txt" } else { "where.txt" };
-    fs::write(dir.join(note), path.display().to_string())?;
+    let mut said = path.display().to_string();
+    // links inside a folder are never written through, so where they pointed is all there is to keep
+    if skipped > 0 {
+        links_in(&real, &mut said)?;
+    }
+    fs::write(dir.join(note), said)?;
     Ok(Some(to))
+}
+
+fn links_in(dir: &Path, out: &mut String) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let kind = e.file_type()?;
+        if kind.is_symlink() {
+            let target = fs::read_link(e.path()).map(|t| t.display().to_string()).unwrap_or_default();
+            out.push_str(&format!("\nlink not copied: {} -> {target}", e.path().display()));
+        } else if kind.is_dir() {
+            links_in(&e.path(), out)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether `child` is `parent` or somewhere under it, following what exists on disk.
@@ -91,6 +119,30 @@ mod tests {
         // a backup folder inside what is being kept, or not a full path, stops the change
         assert!(before(&dir.join("work"), true, &dir.join("work/store").display().to_string()).is_err());
         assert!(before(&file, true, "relative/folder").is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_what_a_link_points_to() {
+        let dir = std::env::temp_dir().join(format!("dw-backup-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("work")).unwrap();
+        fs::write(dir.join("real.txt"), "precious").unwrap();
+        let (target, link) = (dir.join("real.txt"), dir.join("work/link.txt"));
+        // Windows needs the right to make links; without it there is nothing to check
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target, &link).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        if linked {
+            let store = dir.join("store").display().to_string();
+            let kept = before(&link, true, &store).unwrap().unwrap();
+            assert!(kept.ends_with("link.txt"));
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "precious");
+            let whole = before(&dir.join("work"), true, &store).unwrap().unwrap();
+            let note = fs::read_to_string(whole.parent().unwrap().join("where.txt")).unwrap();
+            assert!(note.contains("link not copied"), "{note}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

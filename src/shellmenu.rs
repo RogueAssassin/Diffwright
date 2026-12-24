@@ -1,8 +1,8 @@
-//! The "Select left side" / "Compare with <name>" pair in the Explorer right-click menu.
+//! The "Select left side" / "Compare to <name>" pair in the Explorer right-click menu.
 //!
 //! "Select Left Side for Diffwright" is a fixed menu entry made by the installer. It runs
 //! `diffwright --select-left <path>`, which remembers the path in the settings folder and adds a second
-//! entry for the current user, "Compare with <name>", that runs `diffwright --compare-left <path>`. That
+//! entry for the current user, Compare to "name", that runs `diffwright --compare-left <path>`. That
 //! entry is removed again as soon as it is used, or when another left side is chosen. Only the current
 //! user's own menu entries (HKCU\Software\Classes) are touched, and only on Windows.
 
@@ -23,10 +23,10 @@ pub fn compare_label(name: &str) -> String {
     } else {
         name.to_string()
     };
-    format!("Compare with {}", short.replace('&', "&&"))
+    format!("Compare to \"{}\"", short.replace('&', "&&"))
 }
 
-/// Remembers `path` as the left side and shows "Compare with <name>" for the right kind of item.
+/// Remembers `path` as the left side and shows Compare to "name" for the right kind of item.
 pub fn select_left(path: &str) {
     if let Some(f) = selection_file() {
         if let Some(dir) = f.parent() {
@@ -120,9 +120,9 @@ mod tests {
 
     #[test]
     fn label_escapes_and_shortens() {
-        assert_eq!(compare_label("a&b.txt"), "Compare with a&&b.txt");
+        assert_eq!(compare_label("a&b.txt"), "Compare to \"a&&b.txt\"");
         let long = "x".repeat(60);
-        assert!(compare_label(&long).ends_with("..."));
-        assert_eq!(compare_label(&long).chars().count(), "Compare with ".len() + 40);
+        assert!(compare_label(&long).ends_with("...\""));
+        assert_eq!(compare_label(&long).chars().count(), "Compare to \"\"".len() + 40);
     }
 }

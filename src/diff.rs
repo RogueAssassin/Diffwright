@@ -12,8 +12,8 @@ pub struct DiffOptions {
     pub ignore_all_ws: bool,
     /// Skip blank lines when deciding equality.
     pub ignore_blank_lines: bool,
-    /// Master switch: differences the rules
-    /// above call unimportant are treated as same.
+    /// What the rules above let through is a minor difference, shown apart from the rest.
+    /// With this on, minor differences are not shown at all: the lines count as the same.
     pub ignore_unimportant: bool,
 }
 
@@ -21,18 +21,15 @@ impl Default for DiffOptions {
     fn default() -> Self {
         Self {
             ignore_case: false,
-            ignore_edge_ws: false,
+            ignore_edge_ws: true,
             ignore_all_ws: false,
-            ignore_blank_lines: false,
-            ignore_unimportant: true,
+            ignore_blank_lines: true,
+            ignore_unimportant: false,
         }
     }
 }
 
 pub fn normalize(line: &str, o: &DiffOptions) -> String {
-    if !o.ignore_unimportant {
-        return line.to_string();
-    }
     let mut s: String = if o.ignore_all_ws {
         line.chars().filter(|c| !c.is_whitespace()).collect()
     } else if o.ignore_edge_ws {
@@ -104,21 +101,19 @@ pub fn align_lines(left: &[&str], right: &[&str], o: &DiffOptions, patience: boo
                 }
             }
             DiffOp::Replace { old_index, old_len, new_index, new_len } => {
-                let both = old_len.min(new_len);
-                for k in 0..both {
-                    rows.push(Row { left: Some(old_index + k), right: Some(new_index + k), kind: RowKind::Changed });
-                }
-                for k in both..old_len {
-                    rows.push(Row { left: Some(old_index + k), right: None, kind: RowKind::LeftOnly });
-                }
-                for k in both..new_len {
-                    rows.push(Row { left: None, right: Some(new_index + k), kind: RowKind::RightOnly });
+                for (a, b) in pair_block(&left[old_index..old_index + old_len], &right[new_index..new_index + new_len]) {
+                    let kind = match (a, b) {
+                        (Some(_), Some(_)) => RowKind::Changed,
+                        (Some(_), None) => RowKind::LeftOnly,
+                        _ => RowKind::RightOnly,
+                    };
+                    rows.push(Row { left: a.map(|a| old_index + a), right: b.map(|b| new_index + b), kind });
                 }
             }
         }
     }
-    if o.ignore_blank_lines && o.ignore_unimportant {
-        // A changed block made only of blank lines on the side(s) present counts as same.
+    if o.ignore_blank_lines {
+        // a blank line that only one side has is a minor difference
         for r in rows.iter_mut() {
             let lb = r.left.map(|i| left[i].trim().is_empty());
             let rb = r.right.map(|i| right[i].trim().is_empty());
@@ -132,7 +127,47 @@ pub fn align_lines(left: &[&str], right: &[&str], o: &DiffOptions, patience: boo
             }
         }
     }
+    if o.ignore_unimportant {
+        for r in rows.iter_mut().filter(|r| r.kind == RowKind::Unimportant) {
+            r.kind = RowKind::Same;
+        }
+    }
     rows
+}
+
+/// Pairs up the lines of a replaced block so that the most alike sit side by side and the rest stand
+/// alone, keeping both sides in order. Very large blocks are paired by position.
+fn pair_block(left: &[&str], right: &[&str]) -> Vec<(Option<usize>, Option<usize>)> {
+    let (n, m) = (left.len(), right.len());
+    if n.saturating_mul(m) > 10_000 {
+        return (0..n.max(m)).map(|k| ((k < n).then_some(k), (k < m).then_some(k))).collect();
+    }
+    let cut = |s: &str| s.trim().chars().take(300).collect::<String>();
+    let (l, r): (Vec<String>, Vec<String>) = (left.iter().map(|s| cut(s)).collect(), right.iter().map(|s| cut(s)).collect());
+    // the small bonus pairs unrelated lines by position when nothing better is on offer
+    let pair: Vec<f32> = l.iter().flat_map(|a| r.iter().map(move |b| 0.01 + TextDiff::from_chars(a.as_str(), b.as_str()).ratio())).collect();
+    let w = m + 1;
+    let mut best = vec![0.0f32; (n + 1) * w];
+    for i in 1..=n {
+        for j in 1..=m {
+            best[i * w + j] = (best[(i - 1) * w + j - 1] + pair[(i - 1) * m + j - 1]).max(best[(i - 1) * w + j]).max(best[i * w + j - 1]);
+        }
+    }
+    let (mut i, mut j, mut out) = (n, m, Vec::new());
+    while i > 0 || j > 0 {
+        if i > 0 && j > 0 && best[i * w + j] == best[(i - 1) * w + j - 1] + pair[(i - 1) * m + j - 1] {
+            (i, j) = (i - 1, j - 1);
+            out.push((Some(i), Some(j)));
+        } else if j > 0 && (i == 0 || best[i * w + j] == best[i * w + j - 1]) {
+            j -= 1;
+            out.push((None, Some(j)));
+        } else {
+            i -= 1;
+            out.push((Some(i), None));
+        }
+    }
+    out.reverse();
+    out
 }
 
 /// Contiguous runs of differing rows, as row index ranges.
@@ -140,7 +175,7 @@ pub fn hunks(rows: &[Row]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     for (i, r) in rows.iter().enumerate() {
-        if !matches!(r.kind, RowKind::Same | RowKind::Unimportant) {
+        if r.kind != RowKind::Same {
             if start.is_none() {
                 start = Some(i);
             }
@@ -338,14 +373,32 @@ mod tests {
     }
 
     #[test]
-    fn ignore_case_makes_same() {
+    fn ignored_case_is_a_minor_difference() {
         let o = DiffOptions { ignore_case: true, ..Default::default() };
         let rows = align_lines(&["Hello"], &["hELLO"], &o, false);
         assert_eq!(rows[0].kind, RowKind::Unimportant);
-        assert!(hunks(&rows).is_empty());
-        let strict = DiffOptions { ignore_unimportant: false, ..o };
-        let rows = align_lines(&["Hello"], &["hELLO"], &strict, false);
+        assert_eq!(hunks(&rows).len(), 1, "it is still a difference to step to and copy");
+        let hidden = DiffOptions { ignore_unimportant: true, ..o };
+        let rows = align_lines(&["Hello"], &["hELLO"], &hidden, false);
+        assert!(rows[0].kind == RowKind::Same && hunks(&rows).is_empty());
+        let rows = align_lines(&["Hello"], &["hELLO"], &DiffOptions::default(), false);
         assert_eq!(rows[0].kind, RowKind::Changed);
+    }
+
+    #[test]
+    fn stray_spacing_is_minor_by_default() {
+        let rows = align_lines(&["a", "", "b"], &["a", "    ", "b  ", ""], &DiffOptions::default(), false);
+        let kinds: Vec<RowKind> = rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, [RowKind::Same, RowKind::Unimportant, RowKind::Unimportant, RowKind::Unimportant]);
+    }
+
+    #[test]
+    fn a_replaced_block_lines_up_the_alike_lines() {
+        let a = ["using Scope scope = Start(Mode.Send);", "scope.Set(Flags.Open, true);"];
+        let b = ["using (var scope2 = Start(Mode.Send))", "{", "    scope2.Set(Flags.Open, true, false);", "}"];
+        let rows = align_lines(&a, &b, &DiffOptions::default(), false);
+        let got: Vec<(Option<usize>, Option<usize>)> = rows.iter().map(|r| (r.left, r.right)).collect();
+        assert_eq!(got, [(Some(0), Some(0)), (None, Some(1)), (Some(1), Some(2)), (None, Some(3))]);
     }
 
     #[test]

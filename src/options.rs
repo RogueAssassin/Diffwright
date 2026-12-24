@@ -461,13 +461,12 @@ impl App {
             "colors" => self.colors_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
-                ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");
-                ui.add_enabled_ui(self.settings.ignore_unimportant, |ui| {
-                    ui.checkbox(&mut self.settings.ignore_case, "Case");
-                    ui.checkbox(&mut self.settings.ignore_edge_ws, "Spaces at line edges");
-                    ui.checkbox(&mut self.settings.ignore_all_ws, "All spaces");
-                    ui.checkbox(&mut self.settings.ignore_blank_lines, "Blank lines");
-                });
+                ui.checkbox(&mut self.settings.ignore_minor, "Ignore minor differences");
+                ui.label("Minor, shown in blue:");
+                ui.checkbox(&mut self.settings.minor_edge_ws, "Spaces at line edges");
+                ui.checkbox(&mut self.settings.minor_blank_lines, "Blank lines");
+                ui.checkbox(&mut self.settings.ignore_all_ws, "All spaces");
+                ui.checkbox(&mut self.settings.ignore_case, "Case");
                 ui.checkbox(&mut self.settings.patience, "Use the patience algorithm");
                 ui.horizontal(|ui| {
                     ui.label("Number of context lines:");

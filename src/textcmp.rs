@@ -2,6 +2,7 @@
 
 use crate::chrome;
 use crate::diff::{self, DiffOptions, Row, RowKind};
+use crate::textedit::modified_at;
 use crate::syntax::{self, Lang};
 use crate::util;
 use crate::{Action, Cmd, Env, Info};
@@ -88,6 +89,9 @@ pub struct TextTab {
     bom: [bool; 2],
     lossy: [bool; 2],
     keep: crate::settings::Backups,
+    /// When each file was last read or written, to notice another program changing it.
+    stamp: [Option<std::time::SystemTime>; 2],
+    overwrite_armed: [bool; 2],
     /// The path given for this side does not exist: it shows as empty and cannot be edited.
     missing: [bool; 2],
     /// Auto-indent inserted lines; say how many lines a filtered view hides.
@@ -151,6 +155,8 @@ impl TextTab {
             bom: [false; 2],
             lossy: [false; 2],
             keep: Default::default(),
+            stamp: [None; 2],
+            overwrite_armed: [false; 2],
             missing: [false; 2],
             auto_indent: true,
             filtered_counts: true,
@@ -197,6 +203,8 @@ impl TextTab {
                     self.bom[side] = f.bom;
                     self.lossy[side] = f.lossy;
                     self.when[side] = file_when(&path);
+                    self.stamp[side] = modified_at(&path);
+                    self.overwrite_armed[side] = false;
                     self.lang[side] = Lang::for_path(&path);
                     self.tab[side] = crate::formats::tab_width(&path);
                     if f.lossy {
@@ -251,7 +259,7 @@ impl TextTab {
             ("Right file", name(1)),
             ("Differences", self.hunks.len().to_string()),
             ("Lines", format!("{} left, {} right", self.ll.len(), self.rl.len())),
-            ("Matching", format!("{} same, {} unimportant", st.same, st.unimportant)),
+            ("Matching", format!("{} same, {} minor", st.same, st.unimportant)),
             ("Differing", format!("{} changed, {} left only, {} right only", st.changed, st.left_only, st.right_only)),
         ]
     }
@@ -608,6 +616,11 @@ impl TextTab {
             self.status = "Not saved: the file is not UTF-8 text".into();
             return;
         }
+        if modified_at(path) != self.stamp[side] && !self.overwrite_armed[side] {
+            self.overwrite_armed[side] = true;
+            self.status = format!("{} changed on disk since it was opened: save again to overwrite it", util::file_name(path));
+            return;
+        }
         if let Err(e) = crate::backup::before(std::path::Path::new(path), self.keep.saves, &self.keep.dir) {
             self.status = format!("Not saved: {e}");
             return;
@@ -615,6 +628,8 @@ impl TextTab {
         match util::write_text_file(path, text, self.bom[side]) {
             Ok(()) => {
                 self.status = format!("Saved {}", util::file_name(path));
+                self.stamp[side] = modified_at(path);
+                self.overwrite_armed[side] = false;
                 if right {
                     self.right_dirty = false;
                 } else {
@@ -720,7 +735,7 @@ impl TextTab {
                     self.context_lines = match self.context_lines { 0 => 2, 1..=2 => 5, 3..=5 => 10, _ => 0 };
                 }
                 if chrome::tool_button(ui, "~", "Minor", self.opts.ignore_unimportant, true)
-                    .on_hover_text("Show differences the rules call unimportant (case, spaces, blank lines) in blue instead of red")
+                    .on_hover_text("Ignore minor differences: on, they count as the same; off, they show in blue")
                     .clicked()
                 {
                     self.opts.ignore_unimportant = !self.opts.ignore_unimportant;
@@ -728,15 +743,15 @@ impl TextTab {
                 }
                 ui.menu_button("Rules ▾", |ui| {
                     changed_opts |= ui
-                        .checkbox(&mut self.opts.ignore_unimportant, "Ignore unimportant differences")
-                        .on_hover_text("Treats unimportant differences as same")
+                        .checkbox(&mut self.opts.ignore_unimportant, "Ignore minor differences")
+                        .on_hover_text("Counts minor differences as the same")
                         .changed();
-                    ui.add_enabled_ui(self.opts.ignore_unimportant, |ui| {
-                        changed_opts |= ui.checkbox(&mut self.opts.ignore_case, "Case").changed();
-                        changed_opts |= ui.checkbox(&mut self.opts.ignore_edge_ws, "Edge spaces").changed();
-                        changed_opts |= ui.checkbox(&mut self.opts.ignore_all_ws, "All spaces").changed();
-                        changed_opts |= ui.checkbox(&mut self.opts.ignore_blank_lines, "Blank lines").changed();
-                    });
+                    ui.separator();
+                    ui.label("Minor, shown in blue:");
+                    changed_opts |= ui.checkbox(&mut self.opts.ignore_edge_ws, "Spaces at line edges").changed();
+                    changed_opts |= ui.checkbox(&mut self.opts.ignore_blank_lines, "Blank lines").changed();
+                    changed_opts |= ui.checkbox(&mut self.opts.ignore_all_ws, "All spaces").changed();
+                    changed_opts |= ui.checkbox(&mut self.opts.ignore_case, "Case").changed();
                     ui.separator();
                     changed_opts |= ui.checkbox(&mut self.patience, "Patience algorithm").on_hover_text("Often reads better for code").changed();
                 });
@@ -995,6 +1010,8 @@ impl TextTab {
             self.files.swap(0, 1);
             self.bom.swap(0, 1);
             self.lossy.swap(0, 1);
+            self.stamp.swap(0, 1);
+            self.overwrite_armed.swap(0, 1);
             self.recompute();
         }
         if changed_opts {
@@ -1037,7 +1054,7 @@ impl TextTab {
             }
             let rows = &self.rows[h.start..h.end];
             let has = [rows.iter().any(|r| r.left.is_some()), rows.iter().any(|r| r.right.is_some())];
-            let col = if rows[0].kind == RowKind::Unimportant { pal.accent } else { red };
+            let col = if rows.iter().all(|r| r.kind == RowKind::Unimportant) { pal.left_band } else { red };
             let (y0, y1) = (y_of(a), y_of(b).max(y_of(a) + 2.0));
             for (lane, (x0, x1)) in lanes.iter().enumerate() {
                 if has[lane] {
@@ -1191,13 +1208,9 @@ impl TextTab {
                     }
                 }
 
-                // line numbers and the text, with the changed characters of a changed line picked out
-                let inline = if row.kind == RowKind::Changed {
-                    diff::inline_diff(&self.ll[row.left.unwrap()], &self.rl[row.right.unwrap()])
-                } else {
-                    (vec![], vec![])
-                };
-                let text_color = ui.visuals().text_color();
+                // line numbers and the text, with the characters that differ picked out in colour
+                let inline = self.inline_ranges(row);
+                let (text_color, hot) = row_colors(row.kind, ui.visuals().text_color(), pal);
                 for (is_right, (side, idx, lines, ranges)) in [(lrect, row.left, &self.ll, inline.0), (rrect, row.right, &self.rl, inline.1)].into_iter().enumerate() {
                     let Some(i) = idx else { continue };
                     let p = ui.painter();
@@ -1212,7 +1225,7 @@ impl TextTab {
                     }
                     let clip = Rect::from_min_max(Pos2::new(side.min.x + margin_w + num_w, side.min.y), side.max);
                     let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.2) / 2.0);
-                    let color = if row.kind == RowKind::Unimportant { pal.muted } else { text_color };
+
                     if let Some(st) = editing.as_mut().filter(|st| st.right == (is_right == 1) && st.line == i) {
                         let box_rect = Rect::from_min_max(Pos2::new(clip.min.x, side.min.y), side.max);
                         let r = ui.put(box_rect, TextEdit::singleline(&mut st.buf).id(ui.scope_id().with(("line_edit", is_right))).font(font.clone()).desired_width(f32::INFINITY));
@@ -1231,14 +1244,14 @@ impl TextTab {
                     let marks = if finding { find_ranges(&lines[i], &self.find_text, self.find_case) } else { Vec::new() };
                     let mark_bg = if cur_match == Some((ri, is_right == 1)) { pal.arrow } else { pal.arrow.gamma_multiply(0.55) };
                     let lang = self.lang[is_right];
-                    let fg: Vec<(Range<usize>, Color32)> = if self.syntax_on && row.kind != RowKind::Unimportant && lang != Lang::Plain {
+                    let fg: Vec<(Range<usize>, Color32)> = if self.syntax_on && !matches!(row.kind, RowKind::LeftOnly | RowKind::RightOnly) && lang != Lang::Plain {
                         syntax::spans(lang, &lines[i], self.block[is_right].get(i).copied().unwrap_or(false)).0.into_iter().map(|(r, t)| (r, syntax::color(t, dark))).collect()
                     } else {
                         Vec::new()
                     };
-                    let style = LineStyle { font: &font, color, hot: pal.changed_strong, mark_bg, fg: &fg, ws, tab: self.tab[is_right] };
+                    let style = LineStyle { font: &font, color: text_color, hot, mark_bg, fg: &fg, ws, tab: self.tab[is_right] };
                     let g = ui.fonts_mut(|f| f.layout_job(line_job(&lines[i], &ranges, &marks, &style)));
-                    ui.painter().with_clip_rect(clip).galley(pos, g, color);
+                    ui.painter().with_clip_rect(clip).galley(pos, g, text_color);
                 }
                 resp.context_menu(|ui| {
                     let (_, right) = self.ctx_target.get();
@@ -1305,15 +1318,20 @@ impl TextTab {
         }
     }
 
+    /// The characters that differ, on each side of a row that has both.
+    fn inline_ranges(&self, row: Row) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+        match (row.kind, row.left, row.right) {
+            (RowKind::Changed | RowKind::Unimportant, Some(l), Some(r)) => diff::inline_diff(&self.ll[l], &self.rl[r]),
+            _ => Default::default(),
+        }
+    }
+
     /// The selected line pair in full, with the changed characters marked, under the panes.
     fn line_detail(&self, ui: &mut egui::Ui, env: &Env) {
         let font = FontId::monospace(env.font);
         let row = self.rows.get(self.sel_row).copied();
-        let color = ui.visuals().text_color();
-        let ranges = match row {
-            Some(r) if r.kind == RowKind::Changed => diff::inline_diff(&self.ll[r.left.unwrap()], &self.rl[r.right.unwrap()]),
-            _ => (vec![], vec![]),
-        };
+        let (color, hot) = row_colors(row.map_or(RowKind::Same, |r| r.kind), ui.visuals().text_color(), &env.pal);
+        let ranges = row.map_or_else(Default::default, |r| self.inline_ranges(r));
         for (arrow, idx, lines, ranges) in [
             ("➔", row.and_then(|r| r.left), &self.ll, ranges.0),
             ("⬅", row.and_then(|r| r.right), &self.rl, ranges.1),
@@ -1322,7 +1340,7 @@ impl TextTab {
                 ui.label(RichText::new(arrow).color(env.pal.arrow));
                 match idx {
                     Some(i) => {
-                        let style = LineStyle { font: &font, color, hot: env.pal.changed_strong, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false, tab: self.tab[(arrow == "⬅") as usize] };
+                        let style = LineStyle { font: &font, color, hot, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false, tab: self.tab[(arrow == "⬅") as usize] };
                         ui.add(egui::Label::new(line_job(&lines[i], &ranges, &[], &style)).truncate());
                     }
                     None => {
@@ -1344,7 +1362,7 @@ impl TextTab {
 struct LineStyle<'a> {
     font: &'a FontId,
     color: Color32,
-    /// Background for the characters that differ inside a changed line.
+    /// Colour of the characters that differ; spaces among them are tinted with it so they can be seen.
     hot: Color32,
     /// Background for find matches.
     mark_bg: Color32,
@@ -1356,7 +1374,7 @@ struct LineStyle<'a> {
     tab: usize,
 }
 
-/// One line of code as a layout job: changed characters on a stronger background, find matches marked.
+/// One line of code as a layout job: differing characters in their own colour, find matches marked.
 fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &LineStyle) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
@@ -1368,11 +1386,12 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
     let spaces = " ".repeat(st.tab);
     let arrow = format!("→{}", " ".repeat(st.tab.saturating_sub(1)));
     for (ci, ch) in text.chars().enumerate() {
-        let color = st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color);
+        let differs = ranges.iter().any(|r| r.contains(&ci));
+        let color = if differs { st.hot } else { st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color) };
         let bg = if marks.iter().any(|r| r.contains(&ci)) {
             st.mark_bg
-        } else if ranges.iter().any(|r| r.contains(&ci)) {
-            st.hot
+        } else if differs && ch.is_whitespace() {
+            st.hot.gamma_multiply(0.5)
         } else {
             Color32::TRANSPARENT
         };
@@ -1441,6 +1460,16 @@ fn eol_name(text: &str) -> &'static str {
         (false, true) => "Unix (LF)",
         (true, true) => "Mixed line ends",
         _ => "",
+    }
+}
+
+/// The colour of a row's text, and of the characters in it that differ: red for differences that
+/// matter, blue for minor ones. A line only one side has is all red.
+fn row_colors(kind: RowKind, text: Color32, pal: &util::Palette) -> (Color32, Color32) {
+    match kind {
+        RowKind::Unimportant => (text, pal.left_band),
+        RowKind::LeftOnly | RowKind::RightOnly => (pal.changed_text, pal.changed_text),
+        _ => (text, pal.changed_text),
     }
 }
 
@@ -1588,6 +1617,16 @@ mod status_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let there = dir.join("a.txt").to_string_lossy().into_owned();
         let gone = dir.join("gone.txt").to_string_lossy().into_owned();
+        std::fs::write(&there, "one\ntwo\n").unwrap();
+        let mut t = TextTab::new(&there, &gone, DiffOptions::default(), false);
+        // a file another program has changed is only written over on a second save
+        t.left = "mine\n".into();
+        t.left_dirty = true;
+        t.stamp[0] = None;
+        t.save(false);
+        assert!(t.left_dirty && std::fs::read_to_string(&there).unwrap() == "one\ntwo\n");
+        t.save(false);
+        assert!(!t.left_dirty && std::fs::read_to_string(&there).unwrap() == "mine\n");
         std::fs::write(&there, "one\ntwo\n").unwrap();
         let mut t = TextTab::new(&there, &gone, DiffOptions::default(), false);
         assert!(t.missing == [false, true] && t.status.is_empty());

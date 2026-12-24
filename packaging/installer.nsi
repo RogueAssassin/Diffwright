@@ -546,7 +546,7 @@ Section Install
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}" "" "Open with ${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
   WriteRegStr SHCTX "Software\Classes\Directory\Background\shell\${PRODUCTNAME}\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%V$\""
-  ; Diffwright change: pick a left side here; "Compare with <name>" then appears for the current user (see src/shellmenu.rs)
+  ; Diffwright change: pick a left side here; Compare to "name" then appears for the current user (see src/shellmenu.rs)
   WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft" "" "Select Left Side for ${PRODUCTNAME}"
   WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
   WriteRegStr SHCTX "Software\Classes\*\shell\${PRODUCTNAME}SelectLeft\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --select-left $\"%1$\""

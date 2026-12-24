@@ -2,6 +2,7 @@
 
 use crate::diff::{self, MergeChunk, Side};
 use crate::util;
+use crate::textedit::modified_at;
 use crate::chrome;
 use crate::{Action, Cmd, Env, Info};
 use eframe::egui::{self, Align2, Color32, FontId, Key, Panel, Pos2, Rect, RichText, ScrollArea, Sense, TextEdit, Vec2};
@@ -27,6 +28,10 @@ pub struct MergeTab {
     /// An input was not UTF-8, so the result must not be written.
     lossy: bool,
     keep: crate::settings::Backups,
+    /// The files as last read or written, to notice another program changing one before it is saved over.
+    seen: Vec<(String, Option<std::time::SystemTime>)>,
+    /// The output a second Save will write over although it changed.
+    overwrite_armed: Option<String>,
     /// How far the three panes are scrolled to the right, in points.
     hscroll: f32,
 }
@@ -58,6 +63,8 @@ impl MergeTab {
             status: String::new(),
             lossy: false,
             keep: Default::default(),
+            seen: Vec::new(),
+            overwrite_armed: None,
             hscroll: 0.0,
         };
         t.reload();
@@ -77,9 +84,43 @@ impl MergeTab {
         format!("Merge {}", util::file_name(&self.base_path))
     }
 
+    /// Remembers how a file looks now.
+    fn note(&mut self, path: &str) {
+        self.seen.retain(|s| s.0 != path);
+        self.seen.push((path.to_string(), modified_at(path)));
+    }
+
+    fn save(&mut self) {
+        let path = self.out_path.clone();
+        if self.lossy {
+            self.status = "Not saved: an input file is not UTF-8 text".into();
+            return;
+        }
+        let changed = self.seen.iter().any(|s| s.0 == path && s.1 != modified_at(&path));
+        if changed && self.overwrite_armed.as_ref() != Some(&path) {
+            self.status = "The output file changed on disk since it was opened: save again to overwrite it".into();
+            self.overwrite_armed = Some(path);
+            return;
+        }
+        if let Err(e) = crate::backup::before(std::path::Path::new(&path), self.keep.saves, &self.keep.dir) {
+            self.status = format!("Not saved: {e}");
+            return;
+        }
+        match std::fs::write(&path, self.output()) {
+            Ok(()) => {
+                self.status = "Saved merged result".into();
+                self.overwrite_armed = None;
+                self.note(&path);
+            }
+            Err(e) => self.status = format!("Could not save: {e}"),
+        }
+    }
+
     fn reload(&mut self) {
         self.status.clear();
         self.lossy = false;
+        self.overwrite_armed = None;
+        self.seen = [&self.base_path, &self.left_path, &self.right_path, &self.out_path].into_iter().filter(|p| !p.is_empty()).map(|p| (p.clone(), modified_at(p))).collect();
         for (path, slot) in [
             (&self.base_path, &mut self.base),
             (&self.left_path, &mut self.left),
@@ -232,6 +273,9 @@ impl MergeTab {
                 if ui.button("Browse…").clicked() {
                     if let Some(p) = rfd::FileDialog::new().save_file() {
                         self.out_path = p.to_string_lossy().into_owned();
+                        // the dialog has already asked about replacing it
+                        let chosen = self.out_path.clone();
+                        self.note(&chosen);
                     }
                 }
                 if ui.add_enabled(!self.out_path.is_empty(), egui::Button::new("Save")).clicked() {
@@ -409,19 +453,34 @@ impl MergeTab {
                 }
             }
         }
-        if save && self.lossy {
-            self.status = "Not saved: an input file is not UTF-8 text".into();
-        } else if save {
-            match crate::backup::before(std::path::Path::new(&self.out_path), self.keep.saves, &self.keep.dir) {
-                Err(e) => self.status = format!("Not saved: {e}"),
-                Ok(_) => match std::fs::write(&self.out_path, self.output()) {
-                    Ok(()) => self.status = "Saved merged result".into(),
-                    Err(e) => self.status = format!("Could not save: {e}"),
-                },
-            }
+        if save {
+            self.save();
         }
         if reload {
             self.reload();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_before_writing_over_a_file_changed_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("diffwright-merge-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mine.txt").to_string_lossy().into_owned();
+        std::fs::write(&file, "one\n").unwrap();
+        let mut t = MergeTab::new(&file, &file, &file);
+        t.out_path = file.clone();
+        // as if another program had written it since it was read
+        t.seen.iter_mut().for_each(|s| s.1 = None);
+        std::fs::write(&file, "theirs\n").unwrap();
+        t.save();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs\n");
+        t.save();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

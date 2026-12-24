@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+* Text Compare colors differences by how much they matter: the characters that differ are red, and spacing at the
+  ends of lines and added blank lines are minor differences, shown in blue. Minor differences can still be stepped
+  through and copied; "Ignore minor differences" hides them. This starts switched on for existing installs too.
+* Text Compare lines up the most alike lines inside a changed block, instead of pairing them in order.
+* The Explorer right-click entry now reads Compare to "name".
+* Fixed: a backup of a symbolic link now holds the file it points to, and copying a folder no longer writes through
+  a link that is already on the other side.
+* Fixed: Folder Sync ignored its choices in Options > Backups.
+* Fixed: Undo in Text Edit could bring back the text of the file that was open before.
+* Fixed: Text Compare and Text Merge now ask before saving over a file that changed on disk.
+
 ## 1.12.0
 
 * Options > Backups: keep a copy of files before an editor or merge saves over them, or before Folder Compare copies

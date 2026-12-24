@@ -10,13 +10,14 @@ pub type Custom = BTreeMap<String, String>;
 
 pub const COMPARISON: &[(&str, &str)] = &[
     ("changed_bg", "Changed line"),
-    ("changed_strong", "Changed characters"),
+    ("changed_text", "Changed characters"),
+    ("changed_strong", "Changed cell or byte"),
     ("changed_band", "Change marker"),
     ("left_only_bg", "Left-only line"),
     ("left_band", "Left-only marker"),
     ("right_only_bg", "Right-only line"),
     ("right_band", "Right-only marker"),
-    ("minor_bg", "Unimportant difference"),
+    ("minor_bg", "Minor difference line"),
     ("filler_bg", "Missing line"),
     ("hatch", "Missing line stripes"),
     ("arrow", "Copy arrows"),
@@ -44,6 +45,7 @@ pub fn palette_field<'a>(p: &'a mut Palette, key: &str) -> Option<&'a mut Color3
     Some(match key {
         "changed_bg" => &mut p.changed_bg,
         "changed_strong" => &mut p.changed_strong,
+        "changed_text" => &mut p.changed_text,
         "changed_band" => &mut p.changed_band,
         "left_only_bg" => &mut p.left_only_bg,
         "left_band" => &mut p.left_band,

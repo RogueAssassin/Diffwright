@@ -344,7 +344,13 @@ pub(crate) fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<usize> {
         let mut skipped = 0;
         for e in fs::read_dir(src)? {
             let e = e?;
-            skipped += copy_recursive(&e.path(), &dst.join(e.file_name()))?;
+            let to = dst.join(e.file_name());
+            // a link already there is left alone: writing would go through it, outside the folder
+            if fs::symlink_metadata(&to).is_ok_and(|m| m.file_type().is_symlink()) {
+                skipped += 1;
+                continue;
+            }
+            skipped += copy_recursive(&e.path(), &to)?;
         }
         Ok(skipped)
     } else {

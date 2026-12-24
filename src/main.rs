@@ -533,10 +533,10 @@ impl App {
     fn opts(&self) -> DiffOptions {
         DiffOptions {
             ignore_case: self.settings.ignore_case,
-            ignore_edge_ws: self.settings.ignore_edge_ws,
+            ignore_edge_ws: self.settings.minor_edge_ws,
             ignore_all_ws: self.settings.ignore_all_ws,
-            ignore_blank_lines: self.settings.ignore_blank_lines,
-            ignore_unimportant: self.settings.ignore_unimportant,
+            ignore_blank_lines: self.settings.minor_blank_lines,
+            ignore_unimportant: self.settings.ignore_minor,
         }
     }
 

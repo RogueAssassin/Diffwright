@@ -41,7 +41,7 @@ The installer writes the usual uninstall entry and the right-click entries under
 (`DiffwrightSelectLeft`). The uninstaller removes them.
 
 The program writes one more, for the current user only: choosing "Select Left Side" runs `diffwright --select-left`,
-which adds "Compare with <name>" (`HKCU\Software\Classes\*\shell\DiffwrightCompareWith`, or the `Directory` equivalent
+which adds Compare to "name" (`HKCU\Software\Classes\*\shell\DiffwrightCompareWith`, or the `Directory` equivalent
 for a folder). Using it, or choosing another left side, removes it again. Nothing else is written outside the settings folder.
 
 ## Identity

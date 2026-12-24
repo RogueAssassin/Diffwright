@@ -35,7 +35,7 @@ A free, open-source file and folder comparison tool, written in Rust. No account
 | **Versions** | Version numbers, company, description and processor of two .exe or .dll files, side by side |
 
 Also: Graphite dark and light themes, tabs, an information panel for the current comparison,
-drag-and-drop, recent comparisons, file formats (tool, syntax and tab width per extension), and an Explorer right-click menu with **Open with Diffwright** and **Select Left Side**, then **Compare with <name>** on the other item.
+drag-and-drop, recent comparisons, file formats (tool, syntax and tab width per extension), and an Explorer right-click menu with **Open with Diffwright** and **Select Left Side**, then **Compare to "name"** on the other item.
 It shares its look and menus with [Linewright](https://github.com/RogueAssassin/Linewright).
 
 Diffwright is an independent project and is not affiliated with any other compare product.

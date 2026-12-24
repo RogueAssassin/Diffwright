@@ -51,11 +51,13 @@ pub struct TextEditTab {
     keep: crate::settings::Backups,
     /// The editing box, once shown: its undo history is kept under this.
     editor_id: Option<egui::Id>,
+    /// Files loaded so far: each gets an editing box, and so an undo history, of its own.
+    loads: u64,
     pending: Vec<Cmd>,
     cache: Option<(u64, LayoutJob)>,
 }
 
-fn modified_at(path: &str) -> Option<SystemTime> {
+pub(crate) fn modified_at(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
@@ -240,6 +242,8 @@ impl TextEditTab {
                 self.file = path;
                 self.matched_for = 0;
                 self.cursor = 0;
+                self.loads += 1;
+                self.editor_id = None;
             }
             Err(e) => self.status = e,
         }
@@ -509,7 +513,7 @@ impl TextEditTab {
             let view = ui.clip_rect();
             ui.horizontal_top(|ui| {
                 ui.add_space(gutter);
-                let id = ui.make_persistent_id("editor");
+                let id = ui.make_persistent_id(("editor", self.loads));
                 self.editor_id = Some(id);
                 let enter = ui.input(|i| i.key_pressed(Key::Enter));
                 let mut out = TextEdit::multiline(text)
@@ -619,6 +623,49 @@ mod tests {
         assert_eq!(t.text, "    one");
         t.history(&ctx, true);
         assert_eq!(t.text, "    one\n    ");
+    }
+
+    #[test]
+    fn undo_does_not_bring_back_the_file_open_before() {
+        let dir = std::env::temp_dir().join(format!("diffwright-undo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [a, b] = ["a.txt", "b.txt"].map(|n| dir.join(n).to_string_lossy().into_owned());
+        std::fs::write(&a, "first").unwrap();
+        std::fs::write(&b, "second").unwrap();
+
+        let ctx = egui::Context::default();
+        crate::theme::load_fonts(&ctx);
+        let env = Env {
+            pal: util::palette(true),
+            font: 14.0,
+            line_numbers: true,
+            dark: true,
+            recent: Default::default(),
+            sessions: Vec::new(),
+            recent_runs: Vec::new(),
+            confirm: Default::default(),
+            backups: Default::default(),
+            auto_indent: true,
+        };
+        let mut t = TextEditTab::new(&a);
+        let mut time = 0.0;
+        let mut frame = |t: &mut TextEditTab| {
+            time += 2.0;
+            let input = egui::RawInput { time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| t.editor(ui, &env)).textures_delta.clear();
+            if let Some(id) = t.editor_id {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+        };
+        frame(&mut t);
+        frame(&mut t);
+        t.path = b.clone();
+        t.load();
+        frame(&mut t);
+        frame(&mut t);
+        t.history(&ctx, false);
+        assert_eq!(t.text, "second");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

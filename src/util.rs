@@ -87,6 +87,8 @@ pub struct Palette {
     pub hatch: Color32,
     /// The characters that differ inside a changed line
     pub changed_strong: Color32,
+    /// Characters that differ, in Text Compare.
+    pub changed_text: Color32,
     /// Solid colours for the change gutter and the overview strip
     pub changed_band: Color32,
     pub left_band: Color32,
@@ -108,6 +110,7 @@ pub fn palette(dark: bool) -> Palette {
             arrow: Color32::from_rgb(240, 196, 52),
             hatch: Color32::from_rgb(47, 49, 55),
             changed_strong: Color32::from_rgb(156, 46, 50),
+            changed_text: Color32::from_rgb(255, 92, 92),
             changed_band: Color32::from_rgb(208, 76, 76),
             left_band: Color32::from_rgb(76, 133, 214),
             right_band: Color32::from_rgb(64, 166, 118),
@@ -126,6 +129,7 @@ pub fn palette(dark: bool) -> Palette {
             arrow: Color32::from_rgb(206, 138, 8),
             hatch: Color32::from_rgb(221, 223, 230),
             changed_strong: Color32::from_rgb(255, 160, 160),
+            changed_text: Color32::from_rgb(196, 20, 20),
             changed_band: Color32::from_rgb(210, 62, 62),
             left_band: Color32::from_rgb(60, 120, 215),
             right_band: Color32::from_rgb(40, 150, 95),

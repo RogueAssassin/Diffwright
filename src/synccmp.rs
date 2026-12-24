@@ -197,6 +197,7 @@ impl SyncTab {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.policy.clone_from(&env.backups);
         self.poll(ui.ctx());
         for cmd in std::mem::take(&mut self.pending) {
             match cmd {
@@ -347,5 +348,33 @@ impl SyncTab {
         } else if cancel {
             self.confirm = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_backup_choices_from_options() {
+        let ctx = egui::Context::default();
+        crate::theme::load_fonts(&ctx);
+        let env = Env {
+            pal: util::palette(true),
+            font: 14.0,
+            line_numbers: true,
+            dark: true,
+            recent: Default::default(),
+            sessions: Vec::new(),
+            recent_runs: Vec::new(),
+            confirm: Default::default(),
+            backups: crate::settings::Backups { sync: false, dir: "somewhere".into(), ..Default::default() },
+            auto_indent: true,
+        };
+        let mut tab = SyncTab::new("", "");
+        assert!(tab.keeps());
+        ctx.run_ui(Default::default(), |ui| tab.ui(ui, &env, &mut Vec::new())).textures_delta.clear();
+        assert!(!tab.keeps());
+        assert_eq!(tab.policy.dir, "somewhere");
     }
 }
