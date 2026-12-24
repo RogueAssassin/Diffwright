@@ -107,6 +107,39 @@ pub fn make_folders() -> (String, String) {
     (l.to_string_lossy().into_owned(), r.to_string_lossy().into_owned())
 }
 
+/// An original folder and two changed copies of it, for the Folder Merge sample.
+pub fn make_merge_folders() -> [String; 3] {
+    let root = std::env::temp_dir().join("diffwright-sample-merge");
+    let _ = std::fs::remove_dir_all(&root);
+    let dirs = ["original", "left", "right"].map(|n| root.join(n));
+    let w = |i: usize, rel: &str, s: &str| {
+        let p = dirs[i].join(rel);
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(p, s);
+    };
+    for i in 0..3 {
+        w(i, "README.md", "# Project\n");
+    }
+    w(0, "src/main.rs", BASE_CODE);
+    w(1, "src/main.rs", LEFT_CODE);
+    w(2, "src/main.rs", MERGE_RIGHT);
+    w(0, "notes/plan.txt", "one\ntwo\nthree\nfour\n");
+    w(1, "notes/plan.txt", "ONE\ntwo\nthree\nfour\n");
+    w(2, "notes/plan.txt", "one\ntwo\nthree\nFOUR\n");
+    w(0, "settings.ini", "size=1\n");
+    w(1, "settings.ini", "size=2\n");
+    w(2, "settings.ini", "size=1\n");
+    w(0, "version.txt", "1.0\n");
+    w(1, "version.txt", "1.1\n");
+    w(2, "version.txt", "2.0\n");
+    w(0, "old.txt", "unused\n");
+    w(1, "old.txt", "unused\n");
+    w(2, "docs/guide.md", "# Guide\n");
+    dirs.map(|d| d.to_string_lossy().into_owned())
+}
+
 pub fn hex_pair() -> (Vec<u8>, Vec<u8>) {
     let a: Vec<u8> = (0..600u32).map(|i| ((i * 7 + 3) % 251) as u8).collect();
     let mut b = a.clone();

@@ -21,6 +21,8 @@ mod tablecmp;
 mod textcmp;
 mod textedit;
 mod sync;
+mod foldermerge;
+mod mergedir;
 mod synccmp;
 mod options;
 mod tools;
@@ -48,6 +50,7 @@ pub enum Kind {
     Table,
     Edit,
     Sync,
+    FolderMerge,
 }
 
 impl Kind {
@@ -61,6 +64,7 @@ impl Kind {
             Kind::Table => "table",
             Kind::Edit => "edit",
             Kind::Sync => "sync",
+            Kind::FolderMerge => "foldermerge",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -73,6 +77,7 @@ impl Kind {
             "table" => Kind::Table,
             "edit" => Kind::Edit,
             "sync" => Kind::Sync,
+            "foldermerge" => Kind::FolderMerge,
             _ => return None,
         })
     }
@@ -139,6 +144,7 @@ pub(crate) enum Body {
     Table(Box<tablecmp::TableTab>),
     Edit(Box<textedit::TextEditTab>),
     Sync(Box<synccmp::SyncTab>),
+    FolderMerge(Box<mergedir::MergeDirTab>),
 }
 
 impl Body {
@@ -153,11 +159,12 @@ impl Body {
             Body::Table(_) => Kind::Table,
             Body::Edit(_) => Kind::Edit,
             Body::Sync(_) => Kind::Sync,
+            Body::FolderMerge(_) => Kind::FolderMerge,
         })
     }
 
     pub(crate) fn unsaved(&self) -> bool {
-        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty()) || matches!(self, Body::Sync(t) if t.busy())
+        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty()) || matches!(self, Body::Sync(t) if t.busy()) || matches!(self, Body::FolderMerge(t) if t.busy())
     }
 
     pub(crate) fn info(&self) -> Info {
@@ -171,6 +178,7 @@ impl Body {
             Body::Table(t) => t.info(),
             Body::Edit(t) => t.info(),
             Body::Sync(t) => t.info(),
+            Body::FolderMerge(t) => t.info(),
         }
     }
 
@@ -186,6 +194,7 @@ impl Body {
             Body::Table(t) => (t.left_path.clone(), t.right_path.clone()),
             Body::Edit(t) => (t.file.clone(), String::new()),
             Body::Sync(t) => (t.left.clone(), t.right.clone()),
+            Body::FolderMerge(t) => (t.left.clone(), t.right.clone()),
         })
     }
 
@@ -209,6 +218,7 @@ impl Body {
             Body::Table(t) => t.status_line(),
             Body::Edit(t) => t.status_line(),
             Body::Sync(t) => t.status_line(),
+            Body::FolderMerge(t) => t.status_line(),
         }
     }
 
@@ -225,6 +235,7 @@ impl Body {
             Body::Table(t) => (&t.left_path, &t.right_path, None),
             Body::Edit(t) => (&t.file, &none, None),
             Body::Sync(t) => (&t.left, &t.right, None),
+            Body::FolderMerge(t) => (&t.left, &t.right, Some(&t.base)),
         };
         (!left.is_empty() || !right.is_empty()).then(|| Recent {
             kind: self.kind().map(Kind::key).unwrap_or_default().into(),
@@ -253,6 +264,7 @@ impl Tab {
             Body::Table(t) => t.title(),
             Body::Edit(t) => t.title(),
             Body::Sync(t) => t.title(),
+            Body::FolderMerge(t) => t.title(),
         }
     }
 }
@@ -506,6 +518,7 @@ impl App {
             Kind::Merge => Body::Merge(Box::new(mergecmp::MergeTab::new("", l, r))),
             Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::new(l))),
             Kind::Sync => Body::Sync(Box::new(synccmp::SyncTab::new(l, r))),
+            Kind::FolderMerge => Body::FolderMerge(Box::new(mergedir::MergeDirTab::new("", l, r))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
@@ -571,6 +584,10 @@ impl App {
                 let (l, r) = demo::make_folders();
                 Body::Sync(Box::new(synccmp::SyncTab::new(&l, &r)))
             }
+            Kind::FolderMerge => {
+                let [b, l, r] = demo::make_merge_folders();
+                Body::FolderMerge(Box::new(mergedir::MergeDirTab::new(&b, &l, &r)))
+            }
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };
         self.push(body);
@@ -581,7 +598,9 @@ impl App {
             Action::Open(k, l, r) => self.open(k, &l, &r, true),
             Action::OpenRecent(r) => {
                 if let Some(k) = Kind::from_key(&r.kind) {
-                    if k == Kind::Merge {
+                    if k == Kind::FolderMerge {
+                        self.push(Body::FolderMerge(Box::new(mergedir::MergeDirTab::new(&r.base, &r.left, &r.right))));
+                    } else if k == Kind::Merge {
                         self.push(Body::Merge(Box::new(mergecmp::MergeTab::new(&r.base, &r.left, &r.right))));
                     } else {
                         self.open(k, &r.left, &r.right, true);
@@ -622,6 +641,7 @@ impl App {
             Body::Table(t) => t.command(cmd),
             Body::Edit(t) => t.command(cmd),
             Body::Sync(t) => t.command(cmd),
+            Body::FolderMerge(t) => t.command(cmd),
         }
     }
 
@@ -651,6 +671,7 @@ impl App {
                 Body::Table(t) => t.ui(ui, &env, actions),
                 Body::Edit(t) => t.ui(ui, &env, actions),
                 Body::Sync(t) => t.ui(ui, &env, actions),
+                Body::FolderMerge(t) => t.ui(ui, &env, actions),
             }
             self.tabs[idx].body = body;
         });

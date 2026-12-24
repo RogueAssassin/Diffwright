@@ -117,7 +117,7 @@ fn scan_into(root: &Path, rel: &str, out: &mut BTreeMap<String, (String, Node)>)
     Ok(())
 }
 
-fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+pub(crate) fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
     let (mut fa, mut fb) = (fs::File::open(a)?, fs::File::open(b)?);
     let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
     loop {
@@ -137,6 +137,13 @@ fn times_close(a: Option<SystemTime>, b: Option<SystemTime>) -> bool {
         (Some(x), Some(y)) => x.duration_since(y).unwrap_or_else(|e| e.duration()).as_secs() <= 2,
         _ => false,
     }
+}
+
+/// Everything under one folder, keyed the way the file system matches names.
+pub(crate) fn tree(root: &Path) -> Result<BTreeMap<String, (String, Node)>, String> {
+    let mut out = BTreeMap::new();
+    scan_into(root, "", &mut out)?;
+    Ok(out)
 }
 
 /// Reads both folders. With `contents`, files of equal size are compared byte by byte instead of by time.
@@ -251,7 +258,7 @@ pub struct Report {
 }
 
 /// Still what the preview showed: absent stays absent, a file keeps its size and time.
-fn unchanged(path: &Path, seen: Option<Node>) -> bool {
+pub(crate) fn unchanged(path: &Path, seen: Option<Node>) -> bool {
     match (node_of(path), seen) {
         (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
         (Ok(now), Some(then)) => now.is_dir == then.is_dir && now.is_link == then.is_link && (now.is_dir || (now.size == then.size && now.mtime == then.mtime)),
@@ -269,7 +276,7 @@ fn back_up(file: &Path, backup: Option<&Path>, side: &str, rel: &str) -> std::io
 }
 
 /// Copies through a temporary file beside the target, so a failed copy leaves the old file whole.
-fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(crate) fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
     let parent = dst.parent().ok_or_else(|| std::io::Error::other("no parent folder"))?;
     fs::create_dir_all(parent)?;
     let mut name = dst.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_os_string();

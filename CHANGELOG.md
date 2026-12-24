@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* New tool: Folder Merge. Combine two folders that changed from a common original into a new, empty folder. Changes
+  on one side are taken, text changed on both sides is merged when it can be, and conflicts are listed for you to
+  settle or open in Text Merge. The three input folders are never changed.
 * New tool: Folder Sync. Update both ways, one way, or mirror one folder onto the other. A preview lists every copy
   and deletion, each can be unticked, and nothing changes until you confirm. Replaced and deleted files are kept in
   the settings folder (sync-backup) unless you switch that off. Links and junctions are left alone, and a file that
