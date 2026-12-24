@@ -1,6 +1,6 @@
 [package]
 name = "diffwright"
-version = "1.10.0"
+version = "1.11.0"
 edition = "2024"
 description = "Diffwright File Compare - free file and folder comparison"
 authors = ["Stephen Feil (RogueAssassin)"]

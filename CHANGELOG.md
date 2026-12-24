@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0
 
 * Options > Confirmations: choose whether deleting, copying over, syncing, merging and forgetting saved sessions ask
   first. Importing a settings file cannot switch a confirmation off.
