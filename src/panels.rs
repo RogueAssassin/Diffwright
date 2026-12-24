@@ -3,7 +3,7 @@
 
 use crate::chrome::{self, Icon};
 use crate::{mods, Action, App, Cmd, Kind};
-use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Modifiers, Panel, RichText, Sense, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Key, KeyboardShortcut, Panel, RichText, Sense, Vec2};
 
 const MENU_W: f32 = 250.0;
 
@@ -22,47 +22,13 @@ pub const KINDS: [(Kind, &str, &str); 12] = [
     (Kind::Registry, "Registry Compare", "Two .reg files or registry keys, value by value"),
 ];
 
-/// Every command with a key: the keys, the command and how the menu shows them.
-const SHORTCUTS: [(Modifiers, Key, &str, &str); 26] = [
-    (Modifiers::COMMAND, Key::N, "new_text", "Ctrl+N"),
-    // the Shift forms come first, as egui lets an extra Shift match the plain form
-    (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O, "open_folders", "Ctrl+Shift+O"),
-    (Modifiers::COMMAND, Key::O, "open_files", "Ctrl+O"),
-    (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S, "save_right", "Ctrl+Shift+S"),
-    (Modifiers::COMMAND, Key::S, "save_left", "Ctrl+S"),
-    (Modifiers::COMMAND, Key::W, "close_tab", "Ctrl+W"),
-    (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::T, "reopen", "Ctrl+Shift+T"),
-    (Modifiers::ALT, Key::ArrowRight, "copy_right", "Alt+Right"),
-    (Modifiers::ALT, Key::ArrowLeft, "copy_left", "Alt+Left"),
-    (Modifiers::NONE, Key::F8, "next", "F8"),
-    (Modifiers::NONE, Key::F7, "prev", "F7"),
-    (Modifiers::ALT, Key::ArrowDown, "next", "F8"),
-    (Modifiers::ALT, Key::ArrowUp, "prev", "F7"),
-    (Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z, "redo", "Ctrl+Y"),
-    (Modifiers::COMMAND, Key::Z, "undo", "Ctrl+Z"),
-    (Modifiers::COMMAND, Key::Y, "redo", "Ctrl+Y"),
-    (Modifiers::COMMAND, Key::F, "find", "Ctrl+F"),
-    (Modifiers::SHIFT, Key::F3, "find_prev", "Shift+F3"),
-    (Modifiers::NONE, Key::F3, "find_next", "F3"),
-    (Modifiers::COMMAND, Key::G, "goto_line", "Ctrl+G"),
-    (Modifiers::NONE, Key::F5, "reload", "F5"),
-    (Modifiers::COMMAND, Key::B, "sidebar", "Ctrl+B"),
-    (Modifiers::NONE, Key::F11, "full_screen", "F11"),
-    (Modifiers::COMMAND, Key::Equals, "larger", "Ctrl+="),
-    (Modifiers::COMMAND, Key::Minus, "smaller", "Ctrl+-"),
-    (Modifiers::COMMAND, Key::Num0, "text_reset", "Ctrl+0"),
-];
-
-fn keys_for(id: &str) -> &'static str {
-    SHORTCUTS.iter().find(|s| s.2 == id).map(|s| s.3).unwrap_or("")
-}
-
 /// Which comparisons a command means something for; others are greyed out in the menus.
 pub fn applies(id: &str, kind: Option<Kind>) -> bool {
     use Kind::*;
     match id {
         "save_left" | "save_right" | "find" | "find_next" | "find_prev" | "goto_line" => matches!(kind, Some(Text | Edit)),
-        "edit_mode" | "undo" | "redo" => kind == Some(Text),
+        "edit_mode" => kind == Some(Text),
+        "undo" | "redo" => matches!(kind, Some(Text | Edit)),
         "copy_right" | "copy_left" => matches!(kind, Some(Text | Folder)),
         "diffs_only" => matches!(kind, Some(Text | Table | Version | Media | Registry)),
         "next" | "prev" => matches!(kind, Some(Text | Hex | Table)),
@@ -77,12 +43,20 @@ impl App {
         if self.confirm.is_some() {
             return;
         }
+        // keys pressed to set a shortcut must not also run one
+        if self.capturing.is_some() {
+            if self.show_settings && self.options_page == "keys" {
+                return;
+            }
+            self.capturing = None;
+        }
         // while a text box has the keyboard, keys that move its caret stay with it
         let typing = ctx.egui_wants_keyboard_input();
         let mut hit = Vec::new();
+        let bindings = crate::keys::bindings(&self.settings.keys);
         ctx.input_mut(|i| {
-            for (mods, key, id, _) in SHORTCUTS {
-                if typing && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Z | Key::Y) {
+            for (mods, key, id) in bindings {
+                if typing && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Z | Key::Y | Key::Backspace | Key::Delete | Key::Home | Key::End) {
                     continue;
                 }
                 if i.consume_shortcut(&KeyboardShortcut::new(mods, key)) {
@@ -222,7 +196,7 @@ impl App {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(10.0, 4.0);
             let item = |ui: &mut egui::Ui, label: &str, id: &'static str| {
-                let button = egui::Button::new(label).shortcut_text(keys_for(id));
+                let button = egui::Button::new(label).shortcut_text(crate::keys::label(id, &s.keys));
                 if ui.add_enabled(applies(id, kind), button).clicked() {
                     cmd.set(Some(id));
                     ui.close();
@@ -410,7 +384,7 @@ impl App {
         ui.add_space(6.0);
         let s = &self.settings;
         let buttons = [
-            (Icon::Compare, "sidebar", "Side bar (Ctrl+B)", s.show_sidebar),
+            (Icon::Compare, "sidebar", "Side bar", s.show_sidebar),
             (Icon::Info, "info", "Information panel", s.show_sidebar && s.show_info),
             (Icon::Home, "home", "Home", self.active == 0),
         ];
@@ -534,7 +508,7 @@ impl App {
                 }
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(chrome::TAB_H), Sense::click());
                 ui.painter().text(rect.center(), Align2::CENTER_CENTER, "+", FontId::proportional(18.0), t.chrome_text);
-                if resp.on_hover_text("New text compare (Ctrl+N)").clicked() {
+                if resp.on_hover_text("New text compare").clicked() {
                     new_tab = true;
                 }
             });

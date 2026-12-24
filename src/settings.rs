@@ -112,6 +112,10 @@ pub struct Settings {
     pub formats: Vec<crate::formats::FileFormat>,
     pub confirm: Confirm,
     pub backups: Backups,
+    /// Keys chosen in Options > Shortcuts.
+    pub keys: crate::keys::Custom,
+    /// Colours chosen in Options > Colors.
+    pub colors: crate::colors::Custom,
 }
 
 impl Default for Settings {
@@ -149,6 +153,8 @@ impl Default for Settings {
             formats: Vec::new(),
             confirm: Confirm::default(),
             backups: Backups::default(),
+            keys: Default::default(),
+            colors: Default::default(),
         }
     }
 }

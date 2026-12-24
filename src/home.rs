@@ -265,17 +265,19 @@ impl App {
                     ui.add_space(18.0);
                     egui::CollapsingHeader::new("Keyboard shortcuts").default_open(false).show(ui, |ui| {
                         egui::Grid::new("keys").num_columns(2).spacing([24.0, 2.0]).show(ui, |ui| {
-                            for (what, keys) in [
-                                ("Next / previous difference", "F8 / F7"),
-                                ("Find / next / previous match", "Ctrl+F / F3 / Shift+F3"),
-                                ("Go to line", "Ctrl+G"),
-                                ("Undo / redo", "Ctrl+Z / Ctrl+Y"),
-                                ("Copy difference to right / left", "Alt+Right / Alt+Left"),
-                                ("Open files / folders", "Ctrl+O / Ctrl+Shift+O"),
-                                ("Save left / right", "Ctrl+S / Ctrl+Shift+S"),
-                                ("Reload", "F5"),
-                                ("Side bar / full screen", "Ctrl+B / F11"),
+                            for (what, ids) in [
+                                ("Next / previous difference", &["next", "prev"][..]),
+                                ("Find / next / previous match", &["find", "find_next", "find_prev"]),
+                                ("Go to line", &["goto_line"]),
+                                ("Undo / redo", &["undo", "redo"]),
+                                ("Copy difference to right / left", &["copy_right", "copy_left"]),
+                                ("Open files / folders", &["open_files", "open_folders"]),
+                                ("Save left / right", &["save_left", "save_right"]),
+                                ("Reload", &["reload"]),
+                                ("Side bar / full screen", &["sidebar", "full_screen"]),
                             ] {
+                                let keys: Vec<String> = ids.iter().map(|id| Some(crate::keys::label(id, &self.settings.keys)).filter(|k| !k.is_empty()).unwrap_or_else(|| "none".into())).collect();
+                                let keys = keys.join(" / ");
                                 ui.label(RichText::new(what).size(12.0));
                                 ui.label(RichText::new(keys).size(12.0).color(t.chrome_text));
                                 ui.end_row();

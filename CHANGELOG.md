@@ -5,6 +5,10 @@
 * Options > Backups: keep a copy of files before an editor or merge saves over them, or before Folder Compare copies
   over or deletes something, and choose the folder the copies go to. Folder Sync keeps its backups there too (it used
   the "sync-backup" folder before; copies already in it are left where they are).
+* Options > Shortcuts: change or clear the keys for any command. Keys already in use are refused.
+* Options > Colors: change the comparison and interface colors of the Dark and Light themes.
+* Text Edit now uses the file type's tab width, indents new lines like the line above, and has Undo and Redo in the menu.
+* Table Compare says "File not found" for a missing file.
 
 ## 1.11.0
 

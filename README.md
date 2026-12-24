@@ -77,6 +77,8 @@ with a self-signed certificate work on managed devices only once IT has deployed
 | Side bar / full screen | `Ctrl+B` / `F11` |
 | Text size | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
 
+These are the starting keys; change or clear any of them in Options > Shortcuts.
+
 ## Open from the command line
 
 ```sh

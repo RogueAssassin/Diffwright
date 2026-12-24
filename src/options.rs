@@ -28,6 +28,8 @@ impl App {
                     page_button(ui, &mut self.options_page, "formats", "File Formats");
                     page_button(ui, &mut self.options_page, "confirm", "Confirmations");
                     page_button(ui, &mut self.options_page, "backups", "Backups");
+                    page_button(ui, &mut self.options_page, "keys", "Shortcuts");
+                    page_button(ui, &mut self.options_page, "colors", "Colors");
                     page_button(ui, &mut self.options_page, "mods", "Mods");
                     ui.add_space(8.0);
                     ui.label(RichText::new("Tools").size(11.5).color(self.theme.chrome_text));
@@ -238,6 +240,152 @@ impl App {
         ui.label(RichText::new("Copies are never removed by Diffwright, so clear the folder out now and then.").size(11.5).color(muted));
     }
 
+    /// The next key press while a shortcut is being set.
+    fn capture_key(&mut self, ui: &egui::Ui) {
+        let Some(id) = self.capturing else { return };
+        let pressed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*modifiers, *key)),
+                _ => None,
+            })
+        });
+        let Some((mods, key)) = pressed else { return };
+        if key == egui::Key::Escape {
+            self.capturing = None;
+            self.keys_note.clear();
+            return;
+        }
+        if let Some(why) = crate::keys::refused(mods, key) {
+            self.keys_note = why.into();
+            return;
+        }
+        let chord = crate::keys::format(mods, key);
+        match crate::keys::used_by(&chord, &self.settings.keys, id) {
+            Some(other) => self.keys_note = format!("{chord} is already used by “{other}”. Clear it there first, or press something else."),
+            None => {
+                self.settings.keys.insert(id.into(), chord);
+                self.capturing = None;
+                self.keys_note.clear();
+            }
+        }
+    }
+
+    fn keys_page(&mut self, ui: &mut egui::Ui) {
+        use crate::keys;
+        self.capture_key(ui);
+        let muted = self.theme.chrome_text;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Shortcuts").strong());
+            if ui.add_enabled(!self.settings.keys.is_empty(), egui::Button::new("Restore all")).clicked() {
+                self.settings.keys.clear();
+                self.capturing = None;
+                self.keys_note.clear();
+            }
+        });
+        if self.keys_note.is_empty() {
+            let hint = if self.capturing.is_some() { "Press the new keys, or Escape to leave it as it is." } else { "Choose Change, then press the keys." };
+            ui.label(RichText::new(hint).size(11.5).color(muted));
+        } else {
+            ui.label(RichText::new(&self.keys_note).size(11.5).color(self.theme.warm));
+        }
+        egui::ScrollArea::vertical().max_height(430.0).auto_shrink(false).show(ui, |ui| {
+            egui::Grid::new("key_list").num_columns(5).striped(true).show(ui, |ui| {
+                for (id, name, _) in keys::COMMANDS {
+                    let now = keys::chords(id, &self.settings.keys).join(", ");
+                    ui.label(*name);
+                    if self.capturing == Some(*id) {
+                        ui.label(RichText::new("Press keys…").color(self.theme.accent));
+                    } else {
+                        ui.label(if now.is_empty() { RichText::new("none").color(muted) } else { RichText::new(&now).monospace() });
+                    }
+                    if ui.button("Change").clicked() {
+                        self.capturing = Some(*id);
+                        self.keys_note.clear();
+                    }
+                    if ui.add_enabled(!now.is_empty(), egui::Button::new("Clear")).clicked() {
+                        self.settings.keys.insert((*id).into(), String::new());
+                        self.capturing = None;
+                        self.keys_note.clear();
+                    }
+                    if ui.add_enabled(self.settings.keys.contains_key(*id), egui::Button::new("Default")).clicked() {
+                        let mut without = self.settings.keys.clone();
+                        without.remove(*id);
+                        let taken = keys::chords(id, &without).into_iter().find_map(|c| keys::used_by(&c, &without, id).map(|o| (c, o)));
+                        self.capturing = None;
+                        match taken {
+                            Some((chord, other)) => self.keys_note = format!("Its default, {chord}, is now used by “{other}”. Clear it there first."),
+                            None => {
+                                self.settings.keys = without;
+                                self.keys_note.clear();
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    }
+
+    fn colors_page(&mut self, ui: &mut egui::Ui) {
+        use crate::colors;
+        let muted = self.theme.chrome_text;
+        let dark = self.settings.dark;
+        let mod_theme = self.settings.theme_mod.clone();
+        ui.label(RichText::new("Colors").strong());
+        ui.horizontal(|ui| {
+            ui.label("Editing:");
+            for (label, to_dark) in [("Dark", true), ("Light", false)] {
+                if ui.radio(mod_theme.is_empty() && dark == to_dark, label).clicked() {
+                    self.settings.theme_mod.clear();
+                    self.settings.dark = to_dark;
+                }
+            }
+            let prefix = colors::full_key(dark, "");
+            let changed = self.settings.colors.keys().any(|k| k.starts_with(&prefix));
+            if ui.add_enabled(changed, egui::Button::new("Restore this theme")).clicked() {
+                self.settings.colors.retain(|k, _| !k.starts_with(&prefix));
+            }
+        });
+        let custom = &mut self.settings.colors;
+        let mut pal = colors::palette(dark, custom);
+        let mut theme = colors::theme(dark, custom);
+        let mut row = |ui: &mut egui::Ui, key: &str, name: &str, colour: &mut egui::Color32| {
+            let full = colors::full_key(dark, key);
+            ui.label(name);
+            let mut rgb = [colour.r(), colour.g(), colour.b()];
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                custom.insert(full.clone(), colors::to_hex(egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])));
+            }
+            if ui.add_enabled(custom.contains_key(&full), egui::Button::new("Default")).clicked() {
+                custom.remove(&full);
+            }
+            ui.end_row();
+        };
+        egui::ScrollArea::vertical().max_height(430.0).auto_shrink(false).show(ui, |ui| {
+            ui.label(RichText::new("Comparisons").color(muted));
+            egui::Grid::new("comparison_colors").num_columns(3).show(ui, |ui| {
+                for (key, name) in colors::COMPARISON {
+                    if let Some(c) = colors::palette_field(&mut pal, key) {
+                        row(ui, key, name, c);
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Interface").color(muted));
+            if mod_theme.is_empty() {
+                egui::Grid::new("interface_colors").num_columns(3).show(ui, |ui| {
+                    for (key, name) in colors::INTERFACE {
+                        if let Some(c) = colors::theme_field(&mut theme, key) {
+                            row(ui, key, name, c);
+                        }
+                    }
+                });
+            } else {
+                ui.label(format!("The mod theme “{mod_theme}” sets these. Choose Dark or Light above to change them."));
+            }
+        });
+    }
+
     fn replace_settings(&mut self, settings: crate::settings::Settings) {
         self.settings = settings;
         self.home_sel = None;
@@ -309,6 +457,8 @@ impl App {
             "formats" => self.formats_page(ui),
             "confirm" => self.confirm_page(ui),
             "backups" => self.backups_page(ui),
+            "keys" => self.keys_page(ui),
+            "colors" => self.colors_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
                 ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");
@@ -325,7 +475,7 @@ impl App {
                 });
                 ui.separator();
                 ui.label(RichText::new("Editing").strong());
-                ui.checkbox(&mut self.settings.auto_indent, "Indent an inserted line like the line above");
+                ui.checkbox(&mut self.settings.auto_indent, "Indent a new line like the line above");
                 ui.checkbox(&mut self.settings.filtered_counts, "Show how many lines a filtered view hides");
                 ui.separator();
                 ui.label(RichText::new("Appearance of new comparisons").strong());

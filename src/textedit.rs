@@ -5,7 +5,8 @@
 
 use crate::syntax::{self, Lang};
 use crate::{chrome, util, Action, Cmd, Env, Info};
-use eframe::egui::text::{CCursor, LayoutJob};
+use eframe::egui::text::{CCursor, CCursorRange, LayoutJob};
+use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Align, Align2, Color32, FontId, Key, Pos2, Rect, ScrollArea, TextBuffer, TextEdit, Vec2};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -48,6 +49,8 @@ pub struct TextEditTab {
     reload_armed: bool,
     overwrite_armed: bool,
     keep: crate::settings::Backups,
+    /// The editing box, once shown: its undo history is kept under this.
+    editor_id: Option<egui::Id>,
     pending: Vec<Cmd>,
     cache: Option<(u64, LayoutJob)>,
 }
@@ -60,6 +63,20 @@ fn modified_at(path: &str) -> Option<SystemTime> {
 fn is_crlf(text: &str) -> bool {
     let all = text.matches('\n').count();
     all > 0 && text.matches("\r\n").count() == all
+}
+
+/// After Enter has put the caret at `at` (a character position), repeats the indent of the line above.
+/// Returns where the caret goes, or `None` when nothing was added.
+fn indent_new_line(text: &mut String, at: usize) -> Option<usize> {
+    let byte = text.char_indices().nth(at).map_or(text.len(), |c| c.0);
+    let above = text[..byte].strip_suffix('\n')?;
+    let line = &above[above.rfind('\n').map_or(0, |i| i + 1)..];
+    let indent: String = line.chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+    if indent.is_empty() {
+        return None;
+    }
+    text.insert_str(byte, &indent);
+    Some(at + indent.len())
 }
 
 /// Character positions where `needle` starts in `text`.
@@ -285,6 +302,24 @@ impl TextEditTab {
         self.save();
     }
 
+    /// Steps the editing box's own history, for the menu and for keys chosen in Options.
+    fn history(&mut self, ctx: &egui::Context, redo: bool) {
+        if self.read_only {
+            return;
+        }
+        let Some(id) = self.editor_id else { return };
+        let Some(mut state) = TextEditState::load(ctx, id) else { return };
+        let mut undoer = state.undoer();
+        let now = (state.cursor.char_range().unwrap_or_default(), self.text.clone());
+        let step = if redo { undoer.redo(&now) } else { undoer.undo(&now) };
+        if let Some((range, text)) = step.cloned() {
+            self.text = text;
+            state.cursor.set_char_range(Some(range));
+            state.set_undoer(undoer);
+            state.store(ctx, id);
+        }
+    }
+
     pub fn command(&mut self, cmd: Cmd) {
         self.pending.push(cmd);
     }
@@ -341,6 +376,8 @@ impl TextEditTab {
                 Cmd::Save(false) => self.save(),
                 Cmd::Save(true) => self.save_as(),
                 Cmd::Reload => self.request_load(),
+                Cmd::Undo => self.history(ui.ctx(), false),
+                Cmd::Redo => self.history(ui.ctx(), true),
                 Cmd::Find => {
                     self.find_open = true;
                     self.find_focus = true;
@@ -438,7 +475,7 @@ impl TextEditTab {
     }
 
     fn editor(&mut self, ui: &mut egui::Ui, env: &Env) {
-        let font = FontId::monospace(env.font);
+        let font = FontId::new(env.font, crate::theme::mono(crate::formats::tab_width(&self.file)));
         let paint = Paint {
             lang: self.lang(),
             dark: env.dark,
@@ -449,11 +486,11 @@ impl TextEditTab {
             current: (!self.matches.is_empty()).then_some(self.current),
             mark: env.pal.arrow.gamma_multiply(0.7),
         };
-        let style_key = (paint.lang.name(), env.dark, env.font.to_bits(), self.matched_for, self.current);
+        let style_key = (paint.lang.name(), env.dark, env.font.to_bits(), paint.font.family.clone(), self.matched_for, self.current);
         let cache = &mut self.cache;
         let mut layouter = |ui: &egui::Ui, buf: &dyn TextBuffer, _wrap: f32| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (buf.as_str(), style_key).hash(&mut h);
+            (buf.as_str(), &style_key).hash(&mut h);
             let key = h.finish();
             if cache.as_ref().is_none_or(|c| c.0 != key) {
                 *cache = Some((key, layout(buf.as_str(), &paint)));
@@ -472,7 +509,11 @@ impl TextEditTab {
             let view = ui.clip_rect();
             ui.horizontal_top(|ui| {
                 ui.add_space(gutter);
-                let out = TextEdit::multiline(text)
+                let id = ui.make_persistent_id("editor");
+                self.editor_id = Some(id);
+                let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                let mut out = TextEdit::multiline(text)
+                    .id(id)
                     .code_editor()
                     .desired_width(f32::INFINITY)
                     .desired_rows(rows)
@@ -480,6 +521,14 @@ impl TextEditTab {
                     .layouter(&mut layouter)
                     .show(ui);
                 cursor = out.cursor_range.map(|r| r.primary.index.0);
+                if env.auto_indent && enter && out.response.changed() {
+                    if let Some(at) = cursor.and_then(|c| indent_new_line(text, c)) {
+                        out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+                        out.state.clone().store(ui.ctx(), id);
+                        cursor = Some(at);
+                        ui.ctx().request_repaint();
+                    }
+                }
                 if let Some(at) = reveal {
                     let r = out.galley.pos_from_cursor(CCursor::new(at)).translate(out.galley_pos.to_vec2());
                     ui.scroll_to_rect(r.expand2(Vec2::new(40.0, 0.0)), Some(Align::Center));
@@ -518,6 +567,58 @@ mod tests {
         let t = "one\ntwo\nthree";
         assert_eq!((line_start(t, 1), line_start(t, 2), line_start(t, 3), line_start(t, 99)), (0, 4, 8, 8));
         assert_eq!(line_col(t, 5), (2, 2));
+    }
+
+    #[test]
+    fn a_new_line_takes_the_indent_above() {
+        let mut t = String::from("é\n\t  two\n\nrest");
+        assert_eq!(indent_new_line(&mut t, 9), Some(12));
+        assert_eq!(t, "é\n\t  two\n\t  \nrest");
+        let mut t = String::from("one\n");
+        assert_eq!(indent_new_line(&mut t, 4), None);
+        assert_eq!(indent_new_line(&mut t, 2), None);
+    }
+
+    #[test]
+    fn enter_indents_and_undo_takes_it_back_in_the_real_editor() {
+        let ctx = egui::Context::default();
+        crate::theme::load_fonts(&ctx);
+        let env = Env {
+            pal: util::palette(true),
+            font: 14.0,
+            line_numbers: true,
+            dark: true,
+            recent: Default::default(),
+            sessions: Vec::new(),
+            recent_runs: Vec::new(),
+            confirm: Default::default(),
+            backups: Default::default(),
+            auto_indent: true,
+        };
+        let mut t = TextEditTab::from_text("    one");
+        let mut time = 0.0;
+        let mut frame = |t: &mut TextEditTab, events: Vec<egui::Event>| {
+            time += 2.0;
+            let input = egui::RawInput { events, time: Some(time), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
+            // nothing is drawn here, so the new textures are dropped on purpose
+            ctx.run_ui(input, |ui| t.editor(ui, &env)).textures_delta.clear();
+        };
+        frame(&mut t, Vec::new());
+        let id = t.editor_id.unwrap();
+        ctx.memory_mut(|m| m.request_focus(id));
+        let mut state = TextEditState::load(&ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(7))));
+        state.store(&ctx, id);
+        frame(&mut t, Vec::new());
+        frame(&mut t, vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        assert_eq!(t.text, "    one\n    ");
+        assert_eq!(t.cursor, 12);
+        frame(&mut t, Vec::new());
+        frame(&mut t, Vec::new());
+        t.history(&ctx, false);
+        assert_eq!(t.text, "    one");
+        t.history(&ctx, true);
+        assert_eq!(t.text, "    one\n    ");
     }
 
     #[test]

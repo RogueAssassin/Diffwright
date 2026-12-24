@@ -2,6 +2,8 @@
 
 mod about;
 mod backup;
+mod colors;
+mod keys;
 mod chrome;
 mod demo;
 mod diff;
@@ -149,6 +151,7 @@ pub struct Env {
     pub recent_runs: Vec<Recent>,
     pub confirm: settings::Confirm,
     pub backups: settings::Backups,
+    pub auto_indent: bool,
 }
 
 pub(crate) enum Body {
@@ -381,6 +384,9 @@ pub(crate) struct App {
     pub(crate) home_hover: Option<&'static str>,
     pub(crate) log: Vec<String>,
     pub(crate) options_page: &'static str,
+    /// The command waiting for new keys on the Shortcuts page, and what the page last had to say.
+    pub(crate) capturing: Option<&'static str>,
+    pub(crate) keys_note: String,
     last_title: String,
 }
 
@@ -419,6 +425,8 @@ impl App {
             home_hover: None,
             log: Vec::new(),
             options_page: "general",
+            capturing: None,
+            keys_note: String::new(),
             last_title: String::new(),
         };
         app.log(format!("{APP_NAME} {} started", env!("CARGO_PKG_VERSION")));
@@ -703,7 +711,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone() };
+        let env = Env { pal: colors::palette(self.settings.dark, &self.settings.colors), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone(), auto_indent: self.settings.auto_indent };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {
@@ -732,12 +740,12 @@ impl App {
         if let Some(d) = &def {
             self.settings.dark = d.dark;
         }
-        let key = (self.settings.dark, (self.settings.font_size * 10.0) as u32, def.as_ref().map(|d| format!("{}{:?}", d.name, d.colors)));
+        let key = (self.settings.dark, (self.settings.font_size * 10.0) as u32, Some(def.as_ref().map(|d| format!("{}{:?}", d.name, d.colors)).unwrap_or_else(|| format!("{:?}", self.settings.colors))));
         if self.applied.as_ref() != Some(&key) {
             self.applied = Some(key);
             self.theme = match &def {
                 Some(d) => Theme::from_def(d),
-                None => Theme::new(self.settings.dark),
+                None => colors::theme(self.settings.dark, &self.settings.colors),
             };
             self.theme.apply(ctx, self.settings.font_size);
         }

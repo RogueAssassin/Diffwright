@@ -37,7 +37,9 @@ fn load(path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Ok(String::new());
     }
-    let len = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
+    let len = std::fs::metadata(path)
+        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("File not found: {path}") } else { format!("{path}: {e}") })?
+        .len();
     if len > MAX_BYTES {
         return Err(format!("{path}: larger than {} MB", MAX_BYTES / 1024 / 1024));
     }

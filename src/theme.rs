@@ -130,5 +130,29 @@ pub fn load_fonts(ctx: &egui::Context) {
             }
         }
     }
+    add_tab_widths(&mut fonts);
     ctx.set_fonts(fonts);
+}
+
+const TAB_WIDTHS: std::ops::RangeInclusive<usize> = 1..=16;
+
+/// The code font that draws a tab `tab` spaces wide.
+pub fn mono(tab: usize) -> egui::FontFamily {
+    egui::FontFamily::Name(format!("tab{}", tab.clamp(*TAB_WIDTHS.start(), *TAB_WIDTHS.end())).into())
+}
+
+/// egui sets the tab width per font, so each width gets its own copy of the first code font.
+fn add_tab_widths(fonts: &mut egui::FontDefinitions) {
+    let list = fonts.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
+    let Some(data) = list.first().and_then(|k| fonts.font_data.get(k)).cloned() else { return };
+    for n in TAB_WIDTHS {
+        // the font file itself is shared between the copies, not duplicated
+        let mut copy = (*data).clone();
+        copy.tweak.tab_size = n as f32;
+        let key = format!("mono-tab{n}");
+        fonts.font_data.insert(key.clone(), std::sync::Arc::new(copy));
+        let mut family = list.clone();
+        family[0] = key;
+        fonts.families.insert(mono(n), family);
+    }
 }
