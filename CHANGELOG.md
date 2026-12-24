@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* New tool: Media Compare. Tags and properties of two audio files (MP3, FLAC, M4A, Ogg, WAV and others) side by
+  side: title, artist, album, length, bit rate, sample rate and more. For pictures it shows format and pixel size.
+  Video files show only their sound and tags. Reading audio uses the lofty library.
 * New tool: Version Compare. The version details of two programs or libraries (.exe, .dll, .sys) side by side:
   version numbers, company, description, processor, header time stamp and whether a signature is present (it is not
   verified). The files are only read, so it works on Windows, macOS and Linux. Choose it for a file type in File

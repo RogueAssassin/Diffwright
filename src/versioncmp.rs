@@ -1,4 +1,4 @@
-//! The Version Compare screen: what two programs or libraries say about themselves, side by side.
+//! The Version Compare and Media Compare screen: what two files say about themselves, side by side.
 
 use crate::version::{self, Details};
 use crate::{chrome, util, Action, Cmd, Env, Info};
@@ -8,6 +8,8 @@ use eframe::egui::{self, Key, RichText, ScrollArea, TextEdit};
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 pub struct VersionTab {
+    /// Media Compare (audio and pictures) instead of Version Compare.
+    pub media: bool,
     pub left_path: String,
     pub right_path: String,
     left: Details,
@@ -17,9 +19,12 @@ pub struct VersionTab {
     pending: Vec<Cmd>,
 }
 
-fn load(path: &str) -> Result<Details, String> {
+fn load(path: &str, media: bool) -> Result<Details, String> {
     if path.is_empty() {
         return Ok(Vec::new());
+    }
+    if media {
+        return crate::media::details(std::path::Path::new(path));
     }
     let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
     if meta.len() > MAX_BYTES {
@@ -43,14 +48,14 @@ fn rows(left: &Details, right: &Details) -> Vec<(String, Option<String>, Option<
 }
 
 impl VersionTab {
-    pub fn new(left: &str, right: &str) -> Self {
-        let mut t = Self { left_path: left.into(), right_path: right.into(), left: Vec::new(), right: Vec::new(), errors: Default::default(), diffs_only: false, pending: Vec::new() };
+    pub fn new(left: &str, right: &str, media: bool) -> Self {
+        let mut t = Self { media, left_path: left.into(), right_path: right.into(), left: Vec::new(), right: Vec::new(), errors: Default::default(), diffs_only: false, pending: Vec::new() };
         t.reload();
         t
     }
 
-    pub fn from_details(left: Details, right: Details) -> Self {
-        let mut t = Self::new("", "");
+    pub fn from_details(left: Details, right: Details, media: bool) -> Self {
+        let mut t = Self::new("", "", media);
         t.left = left;
         t.right = right;
         t
@@ -58,12 +63,16 @@ impl VersionTab {
 
     pub fn title(&self) -> String {
         let n = |p: &str, d: &str| if p.is_empty() { d.to_string() } else { util::file_name(p).to_string() };
-        format!("{} ↔ {} (version)", n(&self.left_path, "Left"), n(&self.right_path, "Right"))
+        format!("{} ↔ {} ({})", n(&self.left_path, "Left"), n(&self.right_path, "Right"), self.key())
+    }
+
+    fn key(&self) -> &'static str {
+        if self.media { "media" } else { "version" }
     }
 
     fn reload(&mut self) {
         for (side, path) in [&self.left_path, &self.right_path].into_iter().enumerate() {
-            let (details, error) = match load(path.trim()) {
+            let (details, error) = match load(path.trim(), self.media) {
                 Ok(d) => (d, String::new()),
                 Err(e) => (Vec::new(), e),
             };
@@ -94,7 +103,7 @@ impl VersionTab {
             return e.clone();
         }
         if self.left.is_empty() && self.right.is_empty() {
-            return "Choose two programs or libraries".into();
+            return if self.media { "Choose two audio or picture files" } else { "Choose two programs or libraries" }.into();
         }
         match self.differing() {
             0 => "The details match; use Hex Compare to check the bytes".into(),
@@ -117,17 +126,23 @@ impl VersionTab {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            chrome::session_buttons(ui, env, actions, chrome::recent_of("version", &self.left_path, &self.right_path, ""));
+            chrome::session_buttons(ui, env, actions, chrome::recent_of(self.key(), &self.left_path, &self.right_path, ""));
         });
+        let media = self.media;
         ui.columns(2, |cols| {
             for (side, ui) in cols.iter_mut().enumerate() {
                 let path = if side == 0 { &mut self.left_path } else { &mut self.right_path };
                 ui.horizontal(|ui| {
                     let w = (ui.available_width() - 90.0).max(80.0);
-                    let r = ui.add(TextEdit::singleline(path).desired_width(w).hint_text("Program or library"));
+                    let r = ui.add(TextEdit::singleline(path).desired_width(w).hint_text(if media { "Audio or picture file" } else { "Program or library" }));
                     reload |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     if ui.button("Browse…").clicked() {
-                        if let Some(p) = rfd::FileDialog::new().add_filter("Programs and libraries", &["exe", "dll", "sys", "ocx", "cpl", "efi"]).add_filter("All files", &["*"]).pick_file() {
+                        let (name, types): (&str, &[&str]) = if media {
+                            ("Audio and pictures", &["mp3", "flac", "m4a", "mp4", "ogg", "opus", "wav", "aac", "aiff", "wv", "ape", "png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"])
+                        } else {
+                            ("Programs and libraries", &["exe", "dll", "sys", "ocx", "cpl", "efi"])
+                        };
+                        if let Some(p) = rfd::FileDialog::new().add_filter(name, types).add_filter("All files", &["*"]).pick_file() {
                             *path = p.to_string_lossy().into_owned();
                             reload = true;
                         }

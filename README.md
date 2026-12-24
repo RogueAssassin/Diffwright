@@ -29,6 +29,7 @@ A free, open-source file and folder comparison tool, written in Rust. No account
 | **Tables** | CSV, TSV and other delimited files cell by cell; columns matched by header, rows by key column or line-up; trim, case and number rules |
 | **Folder sync** | Update one or both folders, or mirror one onto the other, after a preview; replaced and deleted files are backed up |
 | **Folder merge** | Two folders changed from a common original, merged into a new folder without touching the inputs |
+| **Media** | Tags, length and bit rate of two audio files, or format and pixel size of two pictures, side by side |
 | **Text edit** | One file with syntax colours, line numbers, find and go to line; keeps its line ends and byte order mark |
 | **Versions** | Version numbers, company, description and processor of two .exe or .dll files, side by side |
 

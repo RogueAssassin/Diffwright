@@ -150,6 +150,16 @@ pub fn version_pair() -> (crate::version::Details, crate::version::Details) {
     (build("1.4.0.0", "2026-03-02 09:15", "182272"), build("1.5.0.0", "2026-06-18 16:40", "190464"))
 }
 
+/// Made-up tags of one song ripped twice, for the Media Compare sample.
+pub fn media_pair() -> (crate::version::Details, crate::version::Details) {
+    let rip = |title: &str, year: &str, format: &str, rate: &str, size: &str| {
+        [("Track title", title), ("Track artist", "Example Band"), ("Album title", "Sample Album"), ("Year", year), ("Format", format), ("Length", "3:41.200"), ("Bit rate", rate), ("Sample rate", "44100 Hz"), ("Channels", "2"), ("Size in bytes", size)]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec()
+    };
+    (rip("Morning Light", "2024", "Mpeg", "192 kbps", "5308416"), rip("Morning Light (Remastered)", "2026", "Flac", "914 kbps", "25272320"))
+}
+
 pub fn hex_pair() -> (Vec<u8>, Vec<u8>) {
     let a: Vec<u8> = (0..600u32).map(|i| ((i * 7 + 3) % 251) as u8).collect();
     let mut b = a.clone();

@@ -9,7 +9,7 @@ and Consolas when present; nothing from them is copied into Diffwright.
 ## Rust libraries
 
 Diffwright is built from open-source Rust crates under permissive licences (MIT, Apache-2.0, BSD,
-Zlib, ISC, BSL-1.0, Unicode-3.0, CC0 and similar), among them egui/eframe, image, rfd, serde and
+Zlib, ISC, BSL-1.0, Unicode-3.0, CC0 and similar), among them egui/eframe, image, lofty (audio tags), rfd, serde and
 similar. `Cargo.lock` lists the exact versions, and `cargo metadata` reports each crate's licence.
 
 ## Update check

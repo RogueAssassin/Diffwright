@@ -23,6 +23,7 @@ mod textedit;
 mod sync;
 mod foldermerge;
 mod version;
+mod media;
 mod versioncmp;
 mod mergedir;
 mod synccmp;
@@ -54,6 +55,7 @@ pub enum Kind {
     Sync,
     FolderMerge,
     Version,
+    Media,
 }
 
 impl Kind {
@@ -69,6 +71,7 @@ impl Kind {
             Kind::Sync => "sync",
             Kind::FolderMerge => "foldermerge",
             Kind::Version => "version",
+            Kind::Media => "media",
         }
     }
     fn from_key(s: &str) -> Option<Kind> {
@@ -83,6 +86,7 @@ impl Kind {
             "sync" => Kind::Sync,
             "foldermerge" => Kind::FolderMerge,
             "version" => Kind::Version,
+            "media" => Kind::Media,
             _ => return None,
         })
     }
@@ -166,7 +170,7 @@ impl Body {
             Body::Edit(_) => Kind::Edit,
             Body::Sync(_) => Kind::Sync,
             Body::FolderMerge(_) => Kind::FolderMerge,
-            Body::Version(_) => Kind::Version,
+            Body::Version(t) => if t.media { Kind::Media } else { Kind::Version },
         })
     }
 
@@ -531,7 +535,8 @@ impl App {
             Kind::Edit => Body::Edit(Box::new(textedit::TextEditTab::new(l))),
             Kind::Sync => Body::Sync(Box::new(synccmp::SyncTab::new(l, r))),
             Kind::FolderMerge => Body::FolderMerge(Box::new(mergedir::MergeDirTab::new("", l, r))),
-            Kind::Version => Body::Version(Box::new(versioncmp::VersionTab::new(l, r))),
+            Kind::Version => Body::Version(Box::new(versioncmp::VersionTab::new(l, r, false))),
+            Kind::Media => Body::Version(Box::new(versioncmp::VersionTab::new(l, r, true))),
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::new(l, r, self.settings.table))),
         };
         self.log(format!("Load comparison: {l} <-> {r}"));
@@ -558,6 +563,7 @@ impl App {
                     "hex" => Kind::Hex,
                     "image" => Kind::Image,
                     "version" => Kind::Version,
+                    "media" => Kind::Media,
                     "table" => Kind::Table,
                     _ => Kind::Text,
                 }
@@ -604,7 +610,11 @@ impl App {
             }
             Kind::Version => {
                 let (l, r) = demo::version_pair();
-                Body::Version(Box::new(versioncmp::VersionTab::from_details(l, r)))
+                Body::Version(Box::new(versioncmp::VersionTab::from_details(l, r, false)))
+            }
+            Kind::Media => {
+                let (l, r) = demo::media_pair();
+                Body::Version(Box::new(versioncmp::VersionTab::from_details(l, r, true)))
             }
             Kind::Table => Body::Table(Box::new(tablecmp::TableTab::from_text(demo::LEFT_TABLE, demo::RIGHT_TABLE, self.settings.table))),
         };

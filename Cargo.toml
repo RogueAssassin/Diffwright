@@ -18,6 +18,7 @@ similar = "3.3.0"
 # builds with the gcc and MSVC toolchains alike. See docs/IT.md.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+lofty = "0.26"
 
 # Embeds publisher/version details in the Windows .exe
 [target.'cfg(windows)'.build-dependencies]
