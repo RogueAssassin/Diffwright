@@ -42,7 +42,9 @@ Installers are made with cargo-packager (settings in `Cargo.toml` under `[packag
 | macOS | `./packaging/build-installer.sh` | `Diffwright.app`, `.dmg` |
 | Linux | `./packaging/build-installer.sh` | `.deb`, `.AppImage` |
 
-Or run the **Installers** workflow from the GitHub Actions tab: it builds all three; tick **publish** to release the version in `Cargo.toml` once they pass. A version that is already released is not built again.
+Releases are automatic: raise the version in `Cargo.toml` (and `Cargo.lock`), give it a `## X.Y.Z` section in `CHANGELOG.md`, and push to `main`. Once CI passes on all three systems it builds the installers and publishes the release. A version that is already released is not built again.
+
+The **Installers** workflow can also be run by hand from the GitHub Actions tab, for a test build, or with **publish** ticked. If GitHub has no macOS runner free, tick **skip_macos** as well.
 
 ### macOS and Linux
 

@@ -1,10 +1,19 @@
 name: Installers
 
 # Builds Diffwright installers for Windows, macOS and Linux.
-# Started by hand only (Actions tab, or: gh workflow run installers.yml). Tick "publish" to
-# release the version in Cargo.toml once all three builds pass. A version that has already been
-# released is not built again: raise the version first.
+# CI starts this with "publish" on after the tests pass on main. It can also be started by hand
+# (Actions tab, or: gh workflow run installers.yml), with "publish" ticked to release the version
+# in Cargo.toml once the builds pass. A version that has already been released is not built again:
+# raise the version first.
 on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      skip_macos:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       publish:
@@ -16,10 +25,10 @@ on:
         type: boolean
         default: false
 
-# a second run replaces one that is still going
+# one at a time: a second run waits, then finds the version released and builds nothing
 concurrency:
   group: installers-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

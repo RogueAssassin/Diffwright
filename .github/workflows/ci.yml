@@ -1,13 +1,16 @@
 name: CI
 
-# Builds and tests on every push and pull request, on all three systems.
+# Builds and tests on every push and pull request, on all three systems. When a push to main carries a
+# version that has not been released and the tests pass, the installers are built and released.
 on:
   push:
     branches: [main]
   pull_request:
 
+# a newer push to a pull request replaces its run; runs on main are left to finish, so that a
+# release is never cancelled half way
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -32,3 +35,14 @@ jobs:
         run: cargo build --release
       - name: Test
         run: cargo test
+
+  # does nothing when the version in Cargo.toml is already released
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/installers.yml
+    with:
+      publish: true
+    secrets: inherit
