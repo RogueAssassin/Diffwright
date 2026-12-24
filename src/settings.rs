@@ -26,6 +26,26 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Which actions ask before they run (Options > Confirmations).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct Confirm {
+    /// Deleting from Folder Compare.
+    pub delete: bool,
+    /// Copying over something that exists, in Folder Compare.
+    pub overwrite: bool,
+    pub sync: bool,
+    pub merge: bool,
+    /// Forgetting saved sessions.
+    pub forget: bool,
+}
+
+impl Default for Confirm {
+    fn default() -> Self {
+        Self { delete: true, overwrite: true, sync: true, merge: true, forget: true }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -70,6 +90,7 @@ pub struct Settings {
     pub filtered_counts: bool,
     /// Tool, syntax and tab width per file type (Options > File Formats).
     pub formats: Vec<crate::formats::FileFormat>,
+    pub confirm: Confirm,
 }
 
 impl Default for Settings {
@@ -105,6 +126,7 @@ impl Default for Settings {
             auto_indent: true,
             filtered_counts: true,
             formats: Vec::new(),
+            confirm: Confirm::default(),
         }
     }
 }
@@ -153,7 +175,7 @@ impl Settings {
     }
 
     /// Reads an exported file. A file is never able to switch on starting programs or going online:
-    /// those two keep their current value, as does the list of opened files.
+    /// those two keep their current value, as do the confirmations and the list of opened files.
     pub fn import_from(&self, path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -164,6 +186,7 @@ impl Settings {
         new.font_size = new.font_size.clamp(10.0, 24.0);
         new.allow_mod_programs = self.allow_mod_programs;
         new.check_updates = self.check_updates;
+        new.confirm = self.confirm;
         new.recent = self.recent.clone();
         Ok(new)
     }
@@ -195,7 +218,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("s.json");
         let recent = Recent { kind: "text".into(), left: "a".into(), right: "b".into(), ..Default::default() };
-        let theirs = Settings { font_size: 18.0, allow_mod_programs: true, check_updates: true, recent: vec![recent.clone()], ..Default::default() };
+        let theirs = Settings { font_size: 18.0, allow_mod_programs: true, check_updates: true, recent: vec![recent.clone()], confirm: Confirm { delete: false, ..Default::default() }, ..Default::default() };
         theirs.export_to(&file).unwrap();
         assert!(!std::fs::read_to_string(&file).unwrap().contains("\"left\""));
 
@@ -203,6 +226,7 @@ mod tests {
         let got = mine.import_from(&file).unwrap();
         assert_eq!(got.font_size, 18.0);
         assert!(!got.allow_mod_programs && !got.check_updates);
+        assert!(got.confirm.delete, "a file cannot switch a confirmation off");
         assert_eq!(got.recent.len(), 1);
         assert_eq!(got.restored().font_size, 14.0);
         assert_eq!(got.restored().recent.len(), 1);

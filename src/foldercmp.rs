@@ -64,6 +64,9 @@ pub struct FolderTab {
     rx: Option<Receiver<Result<Vec<Entry>, String>>>,
     status: String,
     pending_delete: Option<(usize, bool)>,
+    /// A copy over something that exists, waiting for a yes: (entry, to the right).
+    pending_copy: Option<(usize, bool)>,
+    ask: crate::settings::Confirm,
     name_filter: String,
     /// The folders of the last scan; copy and delete act on these, not on a half-typed path.
     scanned: [Option<PathBuf>; 2],
@@ -376,6 +379,8 @@ impl FolderTab {
             rx: None,
             status: String::new(),
             pending_delete: None,
+            pending_copy: None,
+            ask: Default::default(),
             name_filter: String::new(),
             scanned: [None, None],
             pending: Vec::new(),
@@ -419,6 +424,8 @@ impl FolderTab {
                 match res {
                     Ok(v) => {
                         self.entries = v;
+                        self.pending_delete = None;
+                        self.pending_copy = None;
                         self.status.clear();
                     }
                     Err(e) => self.status = e,
@@ -492,7 +499,17 @@ impl FolderTab {
         Some(p)
     }
 
+    /// Copies an entry across, asking first when that would replace something.
     fn copy_entry(&mut self, idx: usize, to_right: bool) {
+        let exists = self.entries.get(idx).and_then(|e| self.path_of(e, !to_right)).is_some_and(|p| p.exists());
+        if exists && self.ask.overwrite {
+            self.pending_copy = Some((idx, to_right));
+        } else {
+            self.copy_now(idx, to_right);
+        }
+    }
+
+    fn copy_now(&mut self, idx: usize, to_right: bool) {
         let Some(e) = self.entries.get(idx).cloned() else { return };
         let (Some(src), Some(dst)) = (self.path_of(&e, to_right), self.path_of(&e, !to_right)) else {
             self.status = "Choose a folder on both sides first".into();
@@ -570,6 +587,7 @@ impl FolderTab {
         s
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, env: &Env, actions: &mut Vec<Action>) {
+        self.ask = env.confirm;
         self.poll();
         if self.rx.is_some() {
             ui.ctx().request_repaint();
@@ -834,6 +852,28 @@ impl FolderTab {
             }
         });
 
+        if let Some((i, to_right)) = self.pending_copy {
+            let name = self.entries.get(i).map(|e| e.name.clone()).unwrap_or_default();
+            let (mut go, mut cancel) = (false, ui.input(|i| i.key_pressed(egui::Key::Escape)));
+            egui::Window::new("Confirm replace").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ui.ctx(), |ui| {
+                ui.label(format!("“{}” is already in the {} folder. Copy over it? Files with the same name are replaced.", name, if to_right { "right" } else { "left" }));
+                ui.horizontal(|ui| {
+                    go = ui.button("Replace").clicked();
+                    cancel |= ui.button("Cancel").clicked();
+                });
+            });
+            if go || cancel {
+                self.pending_copy = None;
+            }
+            if go {
+                self.copy_now(i, to_right);
+            }
+        }
+
+        if let Some((i, left)) = self.pending_delete.filter(|_| !self.ask.delete) {
+            self.pending_delete = None;
+            self.delete_entry(i, left);
+        }
         if let Some((i, left)) = self.pending_delete {
             let name = self.entries.get(i).map(|e| e.name.clone()).unwrap_or_default();
             let mut close = false;

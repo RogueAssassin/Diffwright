@@ -146,6 +146,7 @@ pub struct Env {
     /// Saved sessions and the last few comparisons of any kind, for the Sessions menu.
     pub sessions: Vec<(String, Recent)>,
     pub recent_runs: Vec<Recent>,
+    pub confirm: settings::Confirm,
 }
 
 pub(crate) enum Body {
@@ -700,7 +701,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect() };
+        let env = Env { pal: util::palette(self.settings.dark), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {

@@ -296,6 +296,12 @@ impl MergeDirTab {
             return;
         }
         let (_, _, open) = self.counts();
+        // leaving conflicts out of the result is asked about whatever the setting
+        if !env.confirm.merge && open == 0 {
+            self.confirm = false;
+            self.start();
+            return;
+        }
         let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
         egui::Window::new("Confirm merge").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             ui.label(format!("Write the merged folder to {}", self.output.trim()));

@@ -26,6 +26,7 @@ impl App {
                     ui.set_min_height(400.0);
                     page_button(ui, &mut self.options_page, "general", "General");
                     page_button(ui, &mut self.options_page, "formats", "File Formats");
+                    page_button(ui, &mut self.options_page, "confirm", "Confirmations");
                     page_button(ui, &mut self.options_page, "mods", "Mods");
                     ui.add_space(8.0);
                     ui.label(RichText::new("Tools").size(11.5).color(self.theme.chrome_text));
@@ -194,6 +195,20 @@ impl App {
         });
     }
 
+    fn confirm_page(&mut self, ui: &mut egui::Ui) {
+        let muted = self.theme.chrome_text;
+        ui.label(RichText::new("Confirmations").strong());
+        ui.label(RichText::new("Ask before:").color(muted));
+        let c = &mut self.settings.confirm;
+        ui.checkbox(&mut c.delete, "Deleting from a folder comparison");
+        ui.checkbox(&mut c.overwrite, "Copying over something that exists, in a folder comparison");
+        ui.checkbox(&mut c.sync, "Running a folder sync");
+        ui.checkbox(&mut c.merge, "Writing a folder merge");
+        ui.checkbox(&mut c.forget, "Forgetting saved sessions");
+        ui.separator();
+        ui.label(RichText::new("These always ask, as work would be lost: closing with unsaved changes, saving over a file that changed on disk, a sync that deletes with backups off, and a merge that leaves conflicts out.").size(11.5).color(muted));
+    }
+
     fn replace_settings(&mut self, settings: crate::settings::Settings) {
         self.settings = settings;
         self.home_sel = None;
@@ -236,9 +251,20 @@ impl App {
                         self.settings.recent.clear();
                         self.home_sel = None;
                     }
-                    if ui.button("Forget saved sessions").clicked() {
-                        self.settings.sessions.clear();
-                        self.home_sel = None;
+                    let armed = ui.scope_id().with("forget_armed");
+                    let now = ui.input(|i| i.time);
+                    let sure = ui.data(|d| d.get_temp::<f64>(armed)).is_some_and(|t| now - t < 5.0);
+                    if sure {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                    }
+                    if ui.button(if sure { "Click again to forget them" } else { "Forget saved sessions" }).clicked() {
+                        if sure || !self.settings.confirm.forget {
+                            self.settings.sessions.clear();
+                            self.home_sel = None;
+                            ui.data_mut(|d| d.remove_temp::<f64>(armed));
+                        } else {
+                            ui.data_mut(|d| d.insert_temp(armed, now));
+                        }
                     }
                 });
                 ui.separator();
@@ -252,6 +278,7 @@ impl App {
             }
             "mods" => self.mods_page(ui),
             "formats" => self.formats_page(ui),
+            "confirm" => self.confirm_page(ui),
             "text" => {
                 ui.label(RichText::new("New text comparisons").strong());
                 ui.checkbox(&mut self.settings.ignore_unimportant, "Ignore unimportant differences");

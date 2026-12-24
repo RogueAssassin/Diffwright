@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Options > Confirmations: choose whether deleting, copying over, syncing, merging and forgetting saved sessions ask
+  first. Importing a settings file cannot switch a confirmation off.
+* Folder Compare now asks before copying over something that already exists.
+
 ## 1.10.0
 
 * New tool: Registry Compare. Two .reg files, or two registry keys typed as HKCU\Software\... on Windows, compared

@@ -307,6 +307,12 @@ impl SyncTab {
             return;
         }
         let [r, l, d, _] = self.counts();
+        // deleting with no backup kept is asked about whatever the setting
+        if !env.confirm.sync && (self.backup || d == 0) {
+            self.confirm = false;
+            self.start();
+            return;
+        }
         let (mut go, mut cancel) = (false, ctx.input(|i| i.key_pressed(Key::Escape)));
         egui::Window::new("Confirm sync").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
             if let Some((left, right)) = &self.scanned {
