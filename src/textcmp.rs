@@ -1,9 +1,12 @@
 //! Side-by-side text comparison with in-line highlights, hunk copying and editing.
 
 mod caret;
+mod history;
+mod incremental;
 
 use caret::{Caret, Pos as TextPos};
 use crate::chrome;
+use history::{History, Snapshot};
 use crate::diff::{self, DiffOptions, Row, RowKind};
 use crate::textedit::modified_at;
 use crate::syntax::{self, Lang};
@@ -15,7 +18,6 @@ use eframe::egui::{
 };
 use std::ops::Range;
 
-type Snapshot = (String, String, bool, bool);
 
 
 #[derive(Clone, Copy)]
@@ -55,8 +57,8 @@ pub struct TextTab {
     pub show_ws: bool,
     /// For each side and line: does it start inside a block comment?
     block: [Vec<bool>; 2],
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    undo: History,
+    redo: History,
     /// The typing cursor, once the text has been clicked.
     caret: Option<Caret>,
     /// Side and line being typed on, so that a run of typing is one step to undo.
@@ -134,8 +136,8 @@ impl TextTab {
             vp: (0, 0),
             show_ws: false,
             block: Default::default(),
-            undo: Vec::new(),
-            redo: Vec::new(),
+            undo: Default::default(),
+            redo: Default::default(),
             caret: None,
             typing: None,
             follow: false,
@@ -321,7 +323,6 @@ impl TextTab {
         let l: Vec<&str> = diff::split_lines(&self.left);
         let r: Vec<&str> = diff::split_lines(&self.right);
         self.rows = diff::align_lines(&l, &r, &self.opts, self.patience);
-        self.hunks = diff::hunks(&self.rows);
         self.max_chars = l
             .iter()
             .chain(r.iter())
@@ -331,6 +332,12 @@ impl TextTab {
         self.ll = l.iter().map(|s| s.to_string()).collect();
         self.rl = r.iter().map(|s| s.to_string()).collect();
         self.block = [syntax::block_states(self.lang[0], &self.ll), syntax::block_states(self.lang[1], &self.rl)];
+        self.finish_compare();
+    }
+
+    /// What follows from the rows, however they were worked out.
+    fn finish_compare(&mut self) {
+        self.hunks = diff::hunks(&self.rows);
         self.eol = [eol_name(&self.left), eol_name(&self.right)];
         if self.cur >= self.hunks.len() {
             self.cur = self.hunks.len().saturating_sub(1);
@@ -470,11 +477,12 @@ impl TextTab {
         }
     }
 
+    fn as_it_is(&self) -> Snapshot {
+        Snapshot { left: self.left.clone(), right: self.right.clone(), left_dirty: self.left_dirty, right_dirty: self.right_dirty }
+    }
+
     fn snapshot(&mut self) {
-        self.undo.push((self.left.clone(), self.right.clone(), self.left_dirty, self.right_dirty));
-        if self.undo.len() > 100 {
-            self.undo.remove(0);
-        }
+        self.undo.push(self.as_it_is());
         self.redo.clear();
     }
 
@@ -484,15 +492,15 @@ impl TextTab {
             self.status = format!("Nothing to {}", if redo { "redo" } else { "undo" });
             return;
         };
-        let now = (self.left.clone(), self.right.clone(), self.left_dirty, self.right_dirty);
+        let now = self.as_it_is();
         if redo {
             self.undo.push(now);
         } else {
             self.redo.push(now);
         }
-        (self.left, self.right, self.left_dirty, self.right_dirty) = s;
+        Snapshot { left: self.left, right: self.right, left_dirty: self.left_dirty, right_dirty: self.right_dirty } = s;
         self.typing = None;
-        self.recompute();
+        self.recompute_edit();
         self.status = if redo { "Redone" } else { "Undone" }.into();
     }
 
@@ -522,9 +530,8 @@ impl TextTab {
             self.left = joined;
             self.left_dirty = true;
         }
-        self.recompute();
+        self.recompute_edit();
     }
-
 
     /// Where a line goes when this row has none on the side: before the next line that does have one.
     fn insert_pos(&self, row: usize, right: bool) -> usize {

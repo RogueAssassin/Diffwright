@@ -113,6 +113,27 @@ pub fn color(tok: Tok, dark: bool) -> Color32 {
 }
 
 /// For each line, whether it starts inside a `/* */` comment.
+pub fn update_states(lang: Lang, lines: &[String], states: &mut Vec<bool>, was: &std::ops::Range<usize>, now: &std::ops::Range<usize>) {
+    let start = was.start.min(states.len());
+    let old = states.split_off(start);
+    let mut inside = match old.first() {
+        Some(&s) => s,
+        None => start.checked_sub(1).is_some_and(|i| spans(lang, &lines[i], states[i]).1),
+    };
+    for (i, l) in lines.iter().enumerate().skip(start) {
+        // past the edit, once a line starts as it did before, so do all the rest
+        if i >= now.end {
+            let rest = &old[(i - now.end + was.end - start).min(old.len())..];
+            if rest.first() == Some(&inside) {
+                states.extend_from_slice(rest);
+                return;
+            }
+        }
+        states.push(inside);
+        inside = spans(lang, l, inside).1;
+    }
+}
+
 pub fn block_states(lang: Lang, lines: &[String]) -> Vec<bool> {
     let mut out = Vec::with_capacity(lines.len());
     let mut inside = false;

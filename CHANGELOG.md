@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.15.2
+
+### Faster
+
+- Typing in Text Compare is about nine times quicker in large files: an edit is compared and coloured only around the change.
+- Undo keeps what changed at each step instead of a full copy of both files, so it uses far less memory.
+
 ## 1.15.1
 
 ### Fixed
