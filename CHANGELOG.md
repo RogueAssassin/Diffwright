@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.15.0
 
 Text Compare now handles more like a side-by-side editor:
 
