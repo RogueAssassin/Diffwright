@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.16.0
+
+### Text Compare
+
+- A scroll bar under each side; the two move together.
+- A line above the panes says when the two sides are identical, or differ only in ways the rules ignore.
+- Rows are a little closer together.
+- Code is coloured like Beyond Compare: mostly one colour, with keywords in bold, strings in green and comments
+  as before.
+
+### Faster
+
+- Folder Sync and Folder Merge scan folders without opening each file for its size and date, and Sync compares contents several files at a time.
+- Folder Compare scans large folders many times faster: sizes and dates come from the folder listing, names are paired without searching the whole folder for each one, and contents are read several files at a time.
+
 ## 1.15.2
 
 ### Faster

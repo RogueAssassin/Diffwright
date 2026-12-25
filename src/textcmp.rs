@@ -275,6 +275,26 @@ impl TextTab {
         ]
     }
 
+    /// What to say when there is no difference to show: whether the two are wholly the same.
+    fn no_difference(&self) -> Option<&'static str> {
+        // a named file has to have been read; two that both failed to load are not "identical"
+        let there = |path: &str, read: &str, text: &str| if path.is_empty() { !text.is_empty() } else { path == read };
+        let loaded = there(&self.left_path, &self.files[0], &self.left) && there(&self.right_path, &self.files[1], &self.right);
+        if !loaded || !self.hunks.is_empty() || self.missing != [false; 2] {
+            return None;
+        }
+        // text that was not UTF-8 may hide a difference in what is shown
+        Some(if self.lossy != [false; 2] {
+            "No differences in the text shown; a side is not UTF-8, so compare as Hex to be sure"
+        } else if self.left != self.right {
+            "No differences under the current rules, but the two are not exactly the same"
+        } else if self.bom[0] != self.bom[1] {
+            "The text is the same; only one side starts with a byte order mark"
+        } else {
+            "The two sides are identical"
+        })
+    }
+
     /// The cells along the bottom of the window: how many differences, the state of the line, edit mode, load time.
     pub fn status_cells(&self) -> Vec<String> {
         let n = self.hunks.len();
@@ -1004,6 +1024,11 @@ impl TextTab {
                 self.line_detail(ui, env);
                 ui.add_space(2.0);
             });
+            if let Some(said) = self.no_difference() {
+                Panel::top(ui.scope_id().with("txt_same")).show(ui, |ui| {
+                    ui.vertical_centered(|ui| ui.label(egui::RichText::new(said).strong().color(env.pal.accent)));
+                });
+            }
             egui::CentralPanel::default().show(ui, |ui| self.diff_view(ui, env));
         }
 
@@ -1113,7 +1138,8 @@ impl TextTab {
     fn diff_view(&mut self, ui: &mut egui::Ui, env: &Env) {
         let font = FontId::monospace(env.font);
         let cw = ui.painter().layout_no_wrap("M".into(), font.clone(), Color32::WHITE).size().x;
-        let row_h = (env.font * 1.2).ceil();
+        // measured against Beyond Compare: a little under 1.2 times the text size
+        let row_h = (env.font * 1.15).floor();
         let view = self.view_indices();
         let pal = &env.pal;
         let divider = 3.0;
@@ -1295,14 +1321,14 @@ impl TextTab {
                         );
                     }
                     let clip = Rect::from_min_max(Pos2::new(side.min.x + margin_w + num_w, side.min.y), side.max);
-                    let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.2) / 2.0);
+                    let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.17) / 2.0);
 
 
                     let marks = if finding { find_ranges(&lines[i], &self.find_text, self.find_case) } else { Vec::new() };
                     let mark_bg = if cur_match == Some((ri, is_right == 1)) { pal.arrow } else { pal.arrow.gamma_multiply(0.55) };
                     let lang = self.lang[is_right];
-                    let fg: Vec<(Range<usize>, Color32)> = if self.syntax_on && !matches!(row.kind, RowKind::LeftOnly | RowKind::RightOnly) && lang != Lang::Plain {
-                        syntax::spans(lang, &lines[i], self.block[is_right].get(i).copied().unwrap_or(false)).0.into_iter().map(|(r, t)| (r, syntax::color(t, dark))).collect()
+                    let fg: Vec<(Range<usize>, Color32, bool)> = if self.syntax_on && !matches!(row.kind, RowKind::LeftOnly | RowKind::RightOnly) && lang != Lang::Plain {
+                        syntax::spans(lang, &lines[i], self.block[is_right].get(i).copied().unwrap_or(false)).0.into_iter().filter_map(|(r, t)| Some((r, syntax::color(t, dark)?, syntax::bold(t)))).collect()
                     } else {
                         Vec::new()
                     };
@@ -1372,8 +1398,12 @@ impl TextTab {
             ui.ctx().request_repaint();
         }
         if max_scroll > 0.0 {
-            ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
-            ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
+            // one under each side; the two move together, so matching columns stay level
+            let (bar, _) = ui.allocate_exact_size(Vec2::new(total_w, 14.0), Sense::hover());
+            for (k, id) in ["left_bar", "right_bar"].into_iter().enumerate() {
+                let under = Rect::from_min_size(Pos2::new(bar.min.x + k as f32 * (pane_w + divider) + margin_w + num_w, bar.min.y), Vec2::new(text_w, bar.height()));
+                scroll_bar(ui, ui.make_persistent_id(id), under, &mut self.hscroll, max_scroll, &env.pal);
+            }
         }
         if let Some((right, at)) = hit {
             let line = if right { &self.rl[at.line] } else { &self.ll[at.line] };
@@ -1482,6 +1512,30 @@ impl TextTab {
     }
 }
 
+/// A sideways scroll bar: the thumb's length shows how much of the widest line is in view.
+fn scroll_bar(ui: &mut egui::Ui, id: egui::Id, track: Rect, offset: &mut f32, max: f32, pal: &util::Palette) {
+    let resp = ui.interact(track, id, Sense::click_and_drag());
+    let thumb = (track.width() * track.width() / (track.width() + max)).max(24.0).min(track.width());
+    let travel = (track.width() - thumb).max(1.0);
+    if let Some(p) = resp.interact_pointer_pos() {
+        if resp.drag_started() || resp.clicked() {
+            // a press off the thumb brings the thumb to the pointer
+            let left = track.min.x + *offset / max * travel;
+            if p.x < left || p.x > left + thumb {
+                *offset = ((p.x - track.min.x - thumb / 2.0) / travel * max).clamp(0.0, max);
+            }
+        }
+    }
+    if resp.dragged() {
+        *offset = (*offset + resp.drag_delta().x / travel * max).clamp(0.0, max);
+    }
+    let p = ui.painter();
+    p.rect_filled(track, 3.0, pal.filler_bg);
+    let at = Rect::from_min_size(Pos2::new(track.min.x + *offset / max * travel, track.min.y + 2.0), Vec2::new(thumb, track.height() - 4.0));
+    let shade = if resp.hovered() || resp.dragged() { pal.muted } else { pal.muted.gamma_multiply(0.6) };
+    p.rect_filled(at, 4.0, shade);
+}
+
 /// How one line is drawn.
 struct LineStyle<'a> {
     font: &'a FontId,
@@ -1491,7 +1545,7 @@ struct LineStyle<'a> {
     /// Background for find matches.
     mark_bg: Color32,
     /// Foreground colours from syntax colouring.
-    fg: &'a [(Range<usize>, Color32)],
+    fg: &'a [(Range<usize>, Color32, bool)],
     /// Show spaces and tabs as marks.
     ws: bool,
     /// Columns a tab takes.
@@ -1513,7 +1567,8 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
     let arrow = format!("→{}", " ".repeat(st.tab.saturating_sub(1)));
     for (ci, ch) in text.chars().enumerate() {
         let differs = ranges.iter().any(|r| r.contains(&ci));
-        let color = if differs { st.hot } else { st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color) };
+        let token = st.fg.iter().find(|(r, ..)| r.contains(&ci));
+        let color = if differs { st.hot } else { token.map_or(st.color, |t| t.1) };
         let bg = if marks.iter().any(|r| r.contains(&ci)) {
             st.mark_bg
         } else if differs && st.tint_space && ch.is_whitespace() {
@@ -1528,7 +1583,11 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
             ' ' if st.ws => "·",
             _ => ch.encode_utf8(&mut buf),
         };
-        job.append(s, 0.0, fmt(color, bg));
+        let mut format = fmt(color, bg);
+        if token.is_some_and(|t| t.2) {
+            format.font_id.family = crate::theme::bold_mono();
+        }
+        job.append(s, 0.0, format);
     }
     job
 }
@@ -1781,6 +1840,22 @@ mod status_tests {
         t.auto_indent = false;
         t.row_action(RowAct::InsertBelow, 0, false);
         assert_eq!(t.ll[1], "");
+    }
+
+    #[test]
+    fn says_when_the_two_are_the_same() {
+        let mut t = TextTab::from_text("a\nb\n", "a\nb\n", DiffOptions::default());
+        assert_eq!(t.no_difference(), Some("The two sides are identical"));
+        t.right = "a\r\nb\r\n".into();
+        t.recompute();
+        assert!(t.no_difference().unwrap().contains("not exactly the same"));
+        t.right = "a\nc\n".into();
+        t.recompute();
+        assert_eq!(t.no_difference(), None);
+        assert_eq!(TextTab::from_text("", "", DiffOptions::default()).no_difference(), None);
+        // two folders cannot be read as files
+        let dir = std::env::temp_dir().display().to_string();
+        assert_eq!(TextTab::new(&dir, &dir, DiffOptions::default(), false).no_difference(), None);
     }
 
     #[test]

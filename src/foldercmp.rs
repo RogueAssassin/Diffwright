@@ -5,10 +5,11 @@ use crate::util;
 use crate::{Action, Cmd, Env, Info, Kind};
 use eframe::egui::{self, Align2, FontId, Key, Panel, Pos2, Rect, ScrollArea, Sense, TextEdit, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::SystemTime;
 
@@ -102,13 +103,20 @@ fn same_contents(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn list_dir(p: &Path) -> Vec<(String, bool)> {
+/// A name in a folder, whether it is a folder itself, and its size and date.
+type Listed = (String, bool, Option<Meta>);
+
+fn list_dir(p: &Path) -> Vec<Listed> {
     let mut v = Vec::new();
     if let Ok(rd) = fs::read_dir(p) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            v.push((name, is_dir));
+            let kind = e.file_type().ok();
+            let is_dir = kind.is_some_and(|t| t.is_dir());
+            // the listing already holds size and date (on Windows without opening the file);
+            // only a link has to be followed to what it points to
+            let meta = if kind.is_some_and(|t| t.is_symlink()) { meta_of(&e.path()) } else { e.metadata().ok().map(|m| Meta { size: m.len(), mtime: m.modified().ok() }) };
+            v.push((name, is_dir, meta));
         }
     }
     v
@@ -196,19 +204,24 @@ fn stem_of(name: &str) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_else(|| name.to_lowercase())
 }
 
-type NameEntry = Option<(String, bool)>;
+type NameEntry = Option<Listed>;
 
-fn pair_names(ln: &[(String, bool)], rn: &[(String, bool)], o: &FolderOpts) -> Vec<(NameEntry, NameEntry)> {
-    let eq = |a: &str, b: &str| if o.case_sensitive { a == b } else { a.to_lowercase() == b.to_lowercase() };
+fn pair_names(ln: &[Listed], rn: &[Listed], o: &FolderOpts) -> Vec<(NameEntry, NameEntry)> {
+    let key = |n: &str| if o.case_sensitive { n.to_string() } else { n.to_lowercase() };
+    // where each name is on the right, so that a folder of many files is not searched once per file
+    let mut at: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (j, e) in rn.iter().enumerate() {
+        at.entry(key(&e.0)).or_default().push_back(j);
+    }
     let mut used = vec![false; rn.len()];
     let mut pairs: Vec<(NameEntry, NameEntry)> = Vec::new();
-    for (n, d) in ln {
-        match rn.iter().enumerate().position(|(j, (x, _))| !used[j] && eq(x, n)) {
+    for l in ln {
+        match at.get_mut(&key(&l.0)).and_then(VecDeque::pop_front) {
             Some(j) => {
                 used[j] = true;
-                pairs.push((Some((n.clone(), *d)), Some(rn[j].clone())));
+                pairs.push((Some(l.clone()), Some(rn[j].clone())));
             }
-            None => pairs.push((Some((n.clone(), *d)), None)),
+            None => pairs.push((Some(l.clone()), None)),
         }
     }
     for (j, e) in rn.iter().enumerate() {
@@ -220,9 +233,13 @@ fn pair_names(ln: &[(String, bool)], rn: &[(String, bool)], o: &FolderOpts) -> V
         let lonly: Vec<usize> = (0..pairs.len()).filter(|&i| pairs[i].1.is_none() && !pairs[i].0.as_ref().unwrap().1).collect();
         let ronly: Vec<usize> = (0..pairs.len()).filter(|&i| pairs[i].0.is_none() && !pairs[i].1.as_ref().unwrap().1).collect();
         let mut drop = vec![false; pairs.len()];
+        let mut stems: HashMap<String, VecDeque<usize>> = HashMap::new();
+        for &k in &ronly {
+            stems.entry(stem_of(&pairs[k].1.as_ref().unwrap().0)).or_default().push_back(k);
+        }
         for &i in &lonly {
             let s = stem_of(&pairs[i].0.as_ref().unwrap().0);
-            if let Some(&k) = ronly.iter().find(|&&k| !drop[k] && stem_of(&pairs[k].1.as_ref().unwrap().0) == s) {
+            if let Some(k) = stems.get_mut(&s).and_then(VecDeque::pop_front) {
                 pairs[i].1 = pairs[k].1.clone();
                 drop[k] = true;
             }
@@ -248,8 +265,8 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
     let rn = r.as_deref().map(list_dir).unwrap_or_default();
     for (lf, rf) in pair_names(&ln, &rn, o) {
         let name = lf.as_ref().or(rf.as_ref()).map(|x| x.0.clone()).unwrap();
-        let lp = lf.as_ref().and_then(|(n, _)| l.as_ref().map(|d| d.join(n)));
-        let rp = rf.as_ref().and_then(|(n, _)| r.as_ref().map(|d| d.join(n)));
+        let lp = lf.as_ref().and_then(|(n, ..)| l.as_ref().map(|d| d.join(n)));
+        let rp = rf.as_ref().and_then(|(n, ..)| r.as_ref().map(|d| d.join(n)));
         let l_dir = lf.as_ref().map(|x| x.1);
         let r_dir = rf.as_ref().map(|x| x.1);
         let relp = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
@@ -261,8 +278,8 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
             name: name.clone(),
             depth,
             is_dir,
-            l: lp.as_ref().and_then(|p| meta_of(p)),
-            r: rp.as_ref().and_then(|p| meta_of(p)),
+            l: lf.as_ref().and_then(|x| x.2),
+            r: rf.as_ref().and_then(|x| x.2),
             lpath: lp.clone(),
             rpath: rp.clone(),
             status: Status::Same,
@@ -297,11 +314,8 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
                     if mismatch {
                         Status::Different
                     } else if o.contents {
-                        if a.size == b.size && same_contents(lp.as_ref().unwrap(), rp.as_ref().unwrap()) {
-                            Status::Same
-                        } else {
-                            Status::Different
-                        }
+                        // files of one size are read afterwards, several at a time
+                        if a.size == b.size { Status::Same } else { Status::Different }
                     } else {
                         let size_ok = !o.use_size || a.size == b.size;
                         let time_ok = !o.use_time
@@ -318,15 +332,71 @@ fn walk(l: Option<PathBuf>, r: Option<PathBuf>, rel: &str, depth: usize, o: &Fol
                 (None, None) => Status::Same,
             };
             if e.status == Status::Different {
-                if let (Some(a), Some(b)) = (e.l, e.r) {
-                    if let (Some(x), Some(y)) = (a.mtime, b.mtime) {
-                        if x != y {
-                            e.left_newer = Some(x > y);
-                        }
-                    }
-                }
+                note_newer(&mut e);
             }
             out.push(e);
+        }
+    }
+}
+
+fn note_newer(e: &mut Entry) {
+    if let (Some(a), Some(b)) = (e.l, e.r) {
+        if let (Some(x), Some(y)) = (a.mtime, b.mtime) {
+            if x != y {
+                e.left_newer = Some(x > y);
+            }
+        }
+    }
+}
+
+/// Files read at once when comparing contents. More gains little and makes a hard disk seek.
+const READERS: usize = 4;
+
+/// Compares two folder trees: names, sizes and dates first, then contents where that is asked for.
+fn scan_all(l: Option<PathBuf>, r: Option<PathBuf>, o: &FolderOpts) -> Vec<Entry> {
+    let mut out = Vec::new();
+    walk(l, r, "", 0, o, &mut out);
+    if o.contents {
+        read_contents(&mut out);
+    }
+    out
+}
+
+/// Runs `read` over every item, a few at a time, and gives the answers in the items' order.
+pub(crate) fn read_together<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let mut found: Vec<(usize, R)> = std::thread::scope(|s| {
+        let readers: Vec<_> = (0..READERS.min(items.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break found };
+                        found.push((i, read(item)));
+                    }
+                })
+            })
+            .collect();
+        readers.into_iter().flat_map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).collect()
+}
+
+fn read_contents(out: &mut [Entry]) {
+    // what is still "Same" and on both sides has one size and is yet to be read
+    let todo: Vec<usize> = (0..out.len()).filter(|&i| !out[i].is_dir && out[i].status == Status::Same && out[i].l.is_some() && out[i].r.is_some()).collect();
+    let same = read_together(&todo, |&i| same_contents(out[i].lpath.as_ref().unwrap(), out[i].rpath.as_ref().unwrap()));
+    let differ: Vec<usize> = todo.iter().zip(same).filter(|(_, same)| !same).map(|(&i, _)| i).collect();
+    for i in differ {
+        out[i].status = Status::Different;
+        note_newer(&mut out[i]);
+    }
+    // a folder holding a difference is different; innermost folders come last, so go backwards
+    for i in (0..out.len()).rev() {
+        if out[i].is_dir && out[i].status == Status::Same && out[i + 1..out[i].end].iter().any(|c| !c.is_dir && c.status != Status::Same) {
+            out[i].status = Status::Different;
         }
     }
 }
@@ -418,9 +488,7 @@ impl FolderTab {
         self.scanned = [lp.clone(), rp.clone()];
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let mut out = Vec::new();
-            walk(lp, rp, "", 0, &opts, &mut out);
-            let _ = tx.send(Ok(out));
+            let _ = tx.send(Ok(scan_all(lp, rp, &opts)));
         });
         self.rx = Some(rx);
         self.status = "Scanning…".into();
@@ -967,5 +1035,24 @@ mod tests {
         assert!(time_equal(5 * 3600 + 1, &FolderOpts { ignore_tz: true, ..o }));
         assert!(!time_equal(5 * 3600 + 600, &FolderOpts { ignore_tz: true, ..o }));
         assert!(time_equal(30000, &FolderOpts { tolerance_secs: MAX_TOLERANCE_SECS, ..o }));
+    }
+
+    #[test]
+    fn scans_names_sizes_and_contents() {
+        let dir = std::env::temp_dir().join(format!("diffwright-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (path, text) in [("l/sub/deep/a.txt", "one"), ("r/sub/deep/a.txt", "two"), ("l/sub/Same.txt", "same"), ("r/sub/same.txt", "same"), ("l/calm/b.txt", "b"), ("r/calm/b.txt", "b"), ("l/x.cs", "1"), ("r/x.vb", "1"), ("l/only.txt", "o")] {
+            fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            fs::write(dir.join(path), text).unwrap();
+        }
+        let o = FolderOpts { contents: true, align_ext: true, ..Default::default() };
+        let out = scan_all(Some(dir.join("l")), Some(dir.join("r")), &o);
+        let got: Vec<(&str, Status)> = out.iter().map(|e| (e.rel.as_str(), e.status)).collect();
+        use Status::{Different, LeftOnly, Same};
+        assert_eq!(got, [("calm", Same), ("calm/b.txt", Same), ("sub", Different), ("sub/deep", Different), ("sub/deep/a.txt", Different), ("sub/Same.txt", Same), ("only.txt", LeftOnly), ("x.cs", Same)]);
+        let same = out.iter().find(|e| e.rel == "sub/Same.txt").unwrap();
+        assert_eq!((same.l.unwrap().size, same.r.unwrap().size), (4, 4));
+        assert!(same.l.unwrap().mtime.is_some());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -98,18 +98,23 @@ pub enum Tok {
     Number,
 }
 
-pub fn color(tok: Tok, dark: bool) -> Color32 {
+/// Keywords stand out by weight, the way Beyond Compare shows them, not by colour.
+pub fn bold(tok: Tok) -> bool {
+    tok == Tok::Keyword
+}
+
+/// The colour a token is drawn in; None leaves it the colour of ordinary text.
+pub fn color(tok: Tok, dark: bool) -> Option<Color32> {
     let c = Color32::from_rgb;
-    match (tok, dark) {
-        (Tok::Keyword, true) => c(110, 170, 240),
-        (Tok::Keyword, false) => c(0, 80, 190),
-        (Tok::Str, true) => c(214, 160, 120),
-        (Tok::Str, false) => c(150, 50, 20),
+    Some(match (tok, dark) {
+        (Tok::Keyword, true) => c(255, 255, 255),
+        (Tok::Keyword, false) => c(0, 0, 0),
+        (Tok::Str, true) => c(150, 186, 128),
+        (Tok::Str, false) => c(40, 100, 30),
         (Tok::Comment, true) => c(116, 168, 96),
         (Tok::Comment, false) => c(20, 120, 20),
-        (Tok::Number, true) => c(184, 214, 170),
-        (Tok::Number, false) => c(8, 120, 90),
-    }
+        (Tok::Number, _) => return None,
+    })
 }
 
 /// For each line, whether it starts inside a `/* */` comment.

@@ -494,4 +494,33 @@ mod view_tests {
         assert_eq!(t.right, "alpha!\nbeta?\n");
         assert_eq!(t.left, "alpha\nbeta\n");
     }
+
+    #[test]
+    fn dragging_a_scroll_bar_moves_both_sides() {
+        let ctx = egui::Context::default();
+        crate::theme::load_fonts(&ctx);
+        let env = Env { keys: Default::default(), pal: util::palette(true), font: 14.0, line_numbers: false, dark: true, recent: Default::default(), sessions: Vec::new(), recent_runs: Vec::new(), confirm: Default::default(), backups: Default::default(), auto_indent: true };
+        let long = "word ".repeat(100);
+        let mut t = TextTab::from_text(&long, &long, DiffOptions::default());
+        let mut time = 0.0;
+        let mut frame = |t: &mut TextTab, events: Vec<Event>| {
+            time += 1.0;
+            let input = egui::RawInput { time: Some(time), events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| t.ui(ui, &env, &mut Vec::new())).textures_delta.clear();
+        };
+        frame(&mut t, vec![]);
+        frame(&mut t, vec![]);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        // drag rightwards at each height from the bottom up until a bar answers
+        let mut y = 590.0;
+        while t.hscroll == 0.0 && y > 300.0 {
+            let (from, to) = (Pos2::new(600.0, y), Pos2::new(700.0, y));
+            frame(&mut t, vec![Event::PointerMoved(from), button(from, true)]);
+            frame(&mut t, vec![Event::PointerMoved(to)]);
+            frame(&mut t, vec![button(to, false)]);
+            y -= 4.0;
+        }
+        assert!(t.hscroll > 0.0, "no scroll bar was found");
+        assert!(t.caret.is_none(), "dragging the bar must not put the cursor in the text");
+    }
 }

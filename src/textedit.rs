@@ -149,15 +149,21 @@ fn layout(text: &str, p: &Paint) -> LayoutJob {
             Vec::new()
         };
         let mut run = String::new();
-        let mut style = (p.color, Color32::TRANSPARENT);
-        let mut push = |run: &mut String, style: (Color32, Color32)| {
+        let mut style = (p.color, Color32::TRANSPARENT, false);
+        let mut push = |run: &mut String, style: (Color32, Color32, bool)| {
             if !run.is_empty() {
-                job.append(run, 0.0, egui::TextFormat { font_id: p.font.clone(), color: style.0, background: style.1, ..Default::default() });
+                let mut font_id = p.font.clone();
+                if style.2 {
+                    font_id.family = crate::theme::bold_mono();
+                }
+                job.append(run, 0.0, egui::TextFormat { font_id, color: style.0, background: style.1, ..Default::default() });
                 run.clear();
             }
         };
         for (ci, ch) in line.chars().enumerate() {
-            let fg = spans.iter().find(|(r, _)| r.contains(&ci)).map_or(p.color, |(_, t)| syntax::color(*t, p.dark));
+            let token = spans.iter().find(|(r, _)| r.contains(&ci)).map(|(_, t)| *t);
+            let fg = token.and_then(|t| syntax::color(t, p.dark)).unwrap_or(p.color);
+            let bold = token.is_some_and(syntax::bold);
             while p.matches.get(next_match).is_some_and(|m| m + p.len <= at) {
                 next_match += 1;
             }
@@ -167,9 +173,9 @@ fn layout(text: &str, p: &Paint) -> LayoutJob {
                 }
                 _ => Color32::TRANSPARENT,
             };
-            if (fg, bg) != style {
+            if (fg, bg, bold) != style {
                 push(&mut run, style);
-                style = (fg, bg);
+                style = (fg, bg, bold);
             }
             run.push(ch);
             at += 1;

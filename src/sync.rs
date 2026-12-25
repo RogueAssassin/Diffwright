@@ -90,11 +90,15 @@ fn key_of(rel: &str) -> String {
 }
 
 fn node_of(path: &Path) -> std::io::Result<Node> {
-    let m = fs::symlink_metadata(path)?;
+    Ok(node_from(&fs::symlink_metadata(path)?))
+}
+
+/// The same from metadata already in hand. It must not have followed a link.
+fn node_from(m: &fs::Metadata) -> Node {
     // on Windows this covers junctions as well as symbolic links
     let is_link = m.file_type().is_symlink();
     let is_dir = m.is_dir() && !is_link;
-    Ok(Node { is_dir, is_link, size: if is_dir { 0 } else { m.len() }, mtime: m.modified().ok() })
+    Node { is_dir, is_link, size: if is_dir { 0 } else { m.len() }, mtime: m.modified().ok() }
 }
 
 fn scan_into(root: &Path, rel: &str, out: &mut BTreeMap<String, (String, Node)>) -> Result<(), String> {
@@ -106,7 +110,8 @@ fn scan_into(root: &Path, rel: &str, out: &mut BTreeMap<String, (String, Node)>)
             return Err(format!("A name in {} cannot be read", dir.display()));
         };
         let child = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        let node = node_of(&entry.path()).map_err(fail)?;
+        // from the listing, which on Windows saves opening every file; links are not followed
+        let node = node_from(&entry.metadata().map_err(fail)?);
         if out.insert(key_of(&child), (child.clone(), node)).is_some() {
             return Err(format!("Two names in {} differ only in upper and lower case", dir.display()));
         }
@@ -159,18 +164,23 @@ pub fn scan(left: &Path, right: &Path, contents: bool) -> Result<Trees, String> 
     let mut t = Trees::default();
     scan_into(left, "", &mut t.left)?;
     scan_into(right, "", &mut t.right)?;
-    for (key, (lrel, l)) in &t.left {
-        let Some((rrel, r)) = t.right.get(key) else { continue };
-        if l.is_dir || r.is_dir || l.is_link || r.is_link || l.size != r.size {
-            continue;
-        }
-        let same = if contents {
-            same_contents(&left.join(lrel), &right.join(rrel)).map_err(|e| format!("Cannot compare {lrel}: {e}"))?
-        } else {
-            times_close(l.mtime, r.mtime)
-        };
-        if same {
-            t.same.insert(key.clone());
+    // files of one size on both sides: the only ones that can match
+    let pairs: Vec<_> = t
+        .left
+        .iter()
+        .filter_map(|(key, (lrel, l))| {
+            let (rrel, r) = t.right.get(key)?;
+            (!l.is_dir && !r.is_dir && !l.is_link && !r.is_link && l.size == r.size).then_some((key, lrel, rrel, l, r))
+        })
+        .collect();
+    let same: Vec<Result<bool, String>> = if contents {
+        crate::foldercmp::read_together(&pairs, |(_, lrel, rrel, ..)| same_contents(&left.join(lrel), &right.join(rrel)).map_err(|e| format!("Cannot compare {lrel}: {e}")))
+    } else {
+        pairs.iter().map(|(.., l, r)| Ok(times_close(l.mtime, r.mtime))).collect()
+    };
+    for ((key, ..), same) in pairs.iter().zip(same) {
+        if same? {
+            t.same.insert((*key).clone());
         }
     }
     Ok(t)

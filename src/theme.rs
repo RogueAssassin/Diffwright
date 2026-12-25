@@ -130,11 +130,23 @@ pub fn load_fonts(ctx: &egui::Context) {
             }
         }
     }
+    // the same code font in bold, the same width so columns stay level; without it, the ordinary one
+    let mut bold_list = fonts.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some(bytes) = try_font("consolab.ttf") {
+        fonts.font_data.insert("mono-bold".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        bold_list.insert(0, "mono-bold".into());
+    }
+    fonts.families.insert(bold_mono(), bold_list);
     add_tab_widths(&mut fonts);
     ctx.set_fonts(fonts);
 }
 
 const TAB_WIDTHS: std::ops::RangeInclusive<usize> = 1..=16;
+
+/// The code font for keywords.
+pub fn bold_mono() -> egui::FontFamily {
+    egui::FontFamily::Name("bold".into())
+}
 
 /// The code font that draws a tab `tab` spaces wide.
 pub fn mono(tab: usize) -> egui::FontFamily {
