@@ -409,7 +409,7 @@ impl App {
                     ui.label("Text size:");
                     ui.add(egui::Slider::new(&mut self.settings.font_size, 10.0..=24.0).step_by(1.0));
                 });
-                ui.checkbox(&mut self.settings.show_line_numbers, "Show line numbers");
+                ui.checkbox(&mut self.settings.gutter_numbers, "Show line numbers");
                 ui.checkbox(&mut self.settings.side_bar, "Show the side bar");
                 ui.checkbox(&mut self.settings.show_info, "Show the information panel");
                 ui.checkbox(&mut self.settings.show_log, "Show the log under folder comparisons");

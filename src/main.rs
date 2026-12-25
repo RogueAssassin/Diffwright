@@ -711,7 +711,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: colors::palette(self.settings.dark, &self.settings.colors), font: self.settings.font_size, line_numbers: self.settings.show_line_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone(), auto_indent: self.settings.auto_indent };
+        let env = Env { pal: colors::palette(self.settings.dark, &self.settings.colors), font: self.settings.font_size, line_numbers: self.settings.gutter_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone(), auto_indent: self.settings.auto_indent };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {

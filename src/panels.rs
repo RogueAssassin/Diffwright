@@ -56,7 +56,7 @@ impl App {
         let bindings = crate::keys::bindings(&self.settings.keys);
         ctx.input_mut(|i| {
             for (mods, key, id) in bindings {
-                if typing && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Z | Key::Y | Key::Backspace | Key::Delete | Key::Home | Key::End) {
+                if typing && !mods.alt && matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Z | Key::Y | Key::Backspace | Key::Delete | Key::Home | Key::End) {
                     continue;
                 }
                 if i.consume_shortcut(&KeyboardShortcut::new(mods, key)) {
@@ -141,7 +141,7 @@ impl App {
                 self.settings.show_info = !(self.settings.show_info && self.settings.side_bar);
                 self.settings.side_bar |= self.settings.show_info;
             }
-            "line_numbers" => self.settings.show_line_numbers = !self.settings.show_line_numbers,
+            "line_numbers" => self.settings.gutter_numbers = !self.settings.gutter_numbers,
             "full_screen" => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
@@ -286,7 +286,7 @@ impl App {
                 ui.set_min_width(MENU_W);
                 check(ui, "Side Bar", s.side_bar, "sidebar");
                 check(ui, "Information Panel", s.show_info, "info");
-                check(ui, "Line Numbers", s.show_line_numbers, "line_numbers");
+                check(ui, "Line Numbers", s.gutter_numbers, "line_numbers");
                 check(ui, "Log Pane", s.show_log, "log");
                 item(ui, "Differences Only", "diffs_only");
                 ui.separator();

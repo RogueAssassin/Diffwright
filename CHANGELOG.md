@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Text Compare now handles more like a side-by-side editor:
+
+* Click into either side and type: the cursor, selection (drag, Shift, double and triple click), arrow keys,
+  Home, End, Page Up and Down, cut, copy, paste and undo all work on the text where it is shown. This replaces
+  the single-line edit box.
+* Rows are closer together, so about a third more lines fit.
+* The line in use is ruled off across both sides and follows the cursor and Next / Previous Section.
+* A bracket marks the lines that belong to one difference.
+* Spaces are no longer blocked in bright colour in the panes; the row colour marks the line, as in the
+  lines underneath, which show them.
+* The two lines under the panes show spaces and tabs as marks, and the status bar shows line and column.
+* Line numbers start hidden, also on existing installs. View > Line Numbers brings them back.
+
 ## 1.14.0
 
 * Comparisons now use the full window width: the icon strip and side bar start hidden, also on existing installs.

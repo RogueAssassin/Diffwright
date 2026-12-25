@@ -1,5 +1,8 @@
 //! Side-by-side text comparison with in-line highlights, hunk copying and editing.
 
+mod caret;
+
+use caret::{Caret, Pos as TextPos};
 use crate::chrome;
 use crate::diff::{self, DiffOptions, Row, RowKind};
 use crate::textedit::modified_at;
@@ -14,13 +17,6 @@ use std::ops::Range;
 
 type Snapshot = (String, String, bool, bool);
 
-/// A line being typed over in place.
-struct LineEdit {
-    line: usize,
-    right: bool,
-    buf: String,
-    focus: bool,
-}
 
 #[derive(Clone, Copy)]
 enum RowAct {
@@ -61,7 +57,15 @@ pub struct TextTab {
     block: [Vec<bool>; 2],
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    editing: Option<LineEdit>,
+    /// The typing cursor, once the text has been clicked.
+    caret: Option<Caret>,
+    /// Side and line being typed on, so that a run of typing is one step to undo.
+    typing: Option<(bool, usize)>,
+    /// Bring the cursor into view when next drawn, and give the text the keyboard.
+    follow: bool,
+    grab_keys: bool,
+    /// A drag over the text is selecting.
+    selecting: bool,
     /// Which row and side a right-click menu is about.
     ctx_target: std::cell::Cell<(usize, bool)>,
     load_secs: f32,
@@ -132,7 +136,11 @@ impl TextTab {
             block: Default::default(),
             undo: Vec::new(),
             redo: Vec::new(),
-            editing: None,
+            caret: None,
+            typing: None,
+            follow: false,
+            grab_keys: false,
+            selecting: false,
             ctx_target: std::cell::Cell::new((0, false)),
             load_secs: 0.0,
             find_open: false,
@@ -223,7 +231,8 @@ impl TextTab {
         }
         self.undo.clear();
         self.redo.clear();
-        self.editing = None;
+        self.caret = None;
+        self.typing = None;
         self.recompute();
         self.load_secs = started.elapsed().as_secs_f32();
         if !self.hunks.is_empty() {
@@ -274,7 +283,10 @@ impl TextTab {
         if let Some(row) = self.rows.get(self.sel_row) {
             cells.push(row_state(row.kind).to_string());
         }
-        cells.push(if self.editing.is_some() { "Insert" } else { "Browse" }.to_string());
+        if let Some(c) = self.caret {
+            cells.push(format!("{}: {}", c.at.line + 1, c.at.col + 1));
+        }
+        cells.push(if self.caret.is_some() { "Insert" } else { "Browse" }.to_string());
         let hidden = self.rows.len() - self.view_indices().len();
         if self.filtered_counts && hidden > 0 {
             cells.push(format!("{hidden} lines hidden"));
@@ -324,6 +336,7 @@ impl TextTab {
             self.cur = self.hunks.len().saturating_sub(1);
         }
         self.find_dirty = true;
+        self.fix_caret();
     }
 
     /// Makes sure the row can be seen, whatever view is on, then scrolls to it and selects it.
@@ -400,7 +413,16 @@ impl TextTab {
             return;
         }
         self.cur = i.min(self.hunks.len() - 1);
-        self.scroll_to = Some(self.hunks[self.cur].start);
+        let start = self.hunks[self.cur].start;
+        self.scroll_to = Some(start);
+        // the line in use, and the cursor if there is one, go with it
+        self.sel_row = start;
+        let row = self.rows[start];
+        if let Some(c) = &mut self.caret {
+            if let Some(line) = if c.right { row.right } else { row.left } {
+                c.move_to(TextPos { line, col: 0 }, false);
+            }
+        }
     }
 
     /// Copy the current difference from one side to the other.
@@ -469,6 +491,7 @@ impl TextTab {
             self.redo.push(now);
         }
         (self.left, self.right, self.left_dirty, self.right_dirty) = s;
+        self.typing = None;
         self.recompute();
         self.status = if redo { "Redone" } else { "Undone" }.into();
     }
@@ -502,15 +525,6 @@ impl TextTab {
         self.recompute();
     }
 
-    fn edit_line(&mut self, right: bool, idx: usize, new: String) {
-        let mut lines = self.side_lines(right);
-        if idx >= lines.len() || lines[idx] == new || !self.writable(right) {
-            return;
-        }
-        self.snapshot();
-        lines[idx] = new;
-        self.set_lines(right, lines);
-    }
 
     /// Where a line goes when this row has none on the side: before the next line that does have one.
     fn insert_pos(&self, row: usize, right: bool) -> usize {
@@ -551,6 +565,7 @@ impl TextTab {
                     None => self.insert_pos(row, right),
                 };
                 let mut lines = self.side_lines(right);
+                self.typing = None;
                 let indent: String = match pos.checked_sub(1).and_then(|i| lines.get(i)) {
                     Some(above) if self.auto_indent => above.chars().take_while(|c| *c == ' ' || *c == '\t').collect(),
                     _ => String::new(),
@@ -558,7 +573,8 @@ impl TextTab {
                 lines.insert(pos, indent.clone());
                 self.snapshot();
                 self.set_lines(right, lines);
-                self.editing = Some(LineEdit { line: pos, right, buf: indent, focus: true });
+                self.caret = Some(Caret::new(right, TextPos { line: pos, col: indent.chars().count() }));
+                self.grab_keys = true;
             }
             RowAct::Delete => {
                 let Some(i) = mine else { return };
@@ -1090,7 +1106,7 @@ impl TextTab {
     fn diff_view(&mut self, ui: &mut egui::Ui, env: &Env) {
         let font = FontId::monospace(env.font);
         let cw = ui.painter().layout_no_wrap("M".into(), font.clone(), Color32::WHITE).size().x;
-        let row_h = (env.font * 1.45).ceil();
+        let row_h = (env.font * 1.2).ceil();
         let view = self.view_indices();
         let pal = &env.pal;
         let divider = 3.0;
@@ -1117,20 +1133,50 @@ impl TextTab {
             let pos = view.iter().position(|&v| v >= r).unwrap_or(0);
             area = area.vertical_scroll_offset((pos as f32 * row_h - row_h * 3.0).max(0.0));
         }
-        let cur_range = self.hunks.get(self.cur).cloned();
+        if std::mem::take(&mut self.follow) {
+            if let Some(c) = self.caret {
+                let (first, count) = self.vp;
+                let pos = self.row_of(c.right, c.at.line).and_then(|r| view.iter().position(|&v| v == r));
+                if let Some(pos) = pos.filter(|_| count > 2) {
+                    if pos < first + 1 {
+                        area = area.vertical_scroll_offset(pos.saturating_sub(1) as f32 * row_h);
+                    } else if pos + 2 > first + count {
+                        area = area.vertical_scroll_offset((pos + 3).saturating_sub(count) as f32 * row_h);
+                    }
+                }
+                let line = if c.right { &self.rl[c.at.line] } else { &self.ll[c.at.line] };
+                let x = caret::drawn_col(line, c.at.col, self.tab[c.right as usize]) as f32 * cw;
+                if x < self.hscroll {
+                    self.hscroll = (x - cw * 4.0).max(0.0);
+                } else if x > self.hscroll + text_w - cw * 2.0 {
+                    self.hscroll = (x - text_w + cw * 6.0).min(max_scroll.max(0.0));
+                }
+            }
+        }
+        let text_id = ui.make_persistent_id("compare_text");
+        let grab = std::mem::take(&mut self.grab_keys);
+        let (pressed, down, pointer, shift) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.modifiers.shift));
+        if !down {
+            self.selecting = false;
+        }
+        let visible = ui.available_rect_before_wrap();
+        let mut focus_text = grab;
+        // where the pointer is in the text: side and place
+        let mut hit: Option<(bool, TextPos)> = None;
+        let mut double = false;
+        let mut triple = false;
         let sel_row = self.sel_row;
         let finding = self.find_open && !self.find_text.is_empty();
         let cur_match = self.find_matches.get(self.find_cur).copied();
         let mut clicked_row: Option<usize> = None;
         let mut copy_req: Option<(usize, bool)> = None;
-        let mut editing = self.editing.take();
-        let mut edit_done = false;
-        let mut edit_commit: Option<(usize, bool, String)> = None;
-        let mut edit_start: Option<(usize, bool)> = None;
+
         let mut row_act: Option<(RowAct, usize, bool)> = None;
         let dark = env.dark;
         let ws = self.show_ws;
         let hscroll = self.hscroll;
+        // rows touch, so a difference reads as one block and row numbers times row_h is where a row is
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         let scrolled = area.show_rows(ui, row_h, view.len(), |ui, range| {
             for vi in range {
                 let ri = view[vi];
@@ -1145,18 +1191,30 @@ impl TextTab {
                     if resp.secondary_clicked() {
                         self.ctx_target.set((ri, p.x >= rrect.min.x));
                     }
-                    if resp.double_clicked() {
-                        let right = p.x >= rrect.min.x;
-                        if let Some(l) = if right { row.right } else { row.left } {
-                            edit_start = Some((l, right));
-                        }
+                }
+                if let Some(p) = pointer.filter(|p| visible.contains(*p) && p.y >= rect.top() && p.y < rect.bottom()) {
+                    // a drag stays on the side it began on
+                    let right = match self.caret {
+                        Some(c) if self.selecting => c.right,
+                        _ => p.x >= rrect.min.x,
+                    };
+                    let side = if right { rrect } else { lrect };
+                    let text_x = side.min.x + margin_w + num_w;
+                    let started = pressed && resp.contains_pointer() && p.x >= text_x - 4.0 && p.x < side.max.x;
+                    let wanted = started || (self.selecting && down) || (resp.double_clicked() || resp.triple_clicked()) && p.x >= text_x - 4.0;
+                    if let Some(i) = (if right { row.right } else { row.left }).filter(|_| wanted) {
+                        let line = if right { &self.rl[i] } else { &self.ll[i] };
+                        let drawn = ((p.x - text_x + hscroll) / cw).round().max(0.0) as usize;
+                        hit = Some((right, TextPos { line: i, col: caret::text_col(line, drawn, self.tab[right as usize]) }));
+                        double = resp.double_clicked();
+                        triple = resp.triple_clicked();
+                        focus_text |= started;
                     }
                 }
 
                 // which difference this row belongs to
                 let hi = self.hunks.partition_point(|h| h.end <= ri);
                 let hunk = self.hunks.get(hi).filter(|h| h.start <= ri).cloned();
-                let in_cur = hunk.is_some() && cur_range == hunk;
 
                 // backgrounds: differences red, ignorable ones blue, and stripes where a side has no line
                 let tint = match row.kind {
@@ -1172,18 +1230,11 @@ impl TextTab {
                         p.rect_filled(side, 0.0, c);
                     }
                 }
+                // the line in use is ruled off above and below, across both panes
                 if ri == sel_row {
-                    p.rect_filled(rect, 0.0, Color32::from_white_alpha(14));
-                }
-                // the current difference is framed across both panes
-                if in_cur {
-                    let s = Stroke::new(1.5, pal.current_outline);
-                    if hunk.as_ref().is_some_and(|h| ri == h.start) {
-                        p.line_segment([rect.left_top(), rect.right_top()], s);
-                    }
-                    if hunk.as_ref().is_some_and(|h| ri + 1 == h.end) {
-                        p.line_segment([rect.left_bottom(), rect.right_bottom()], s);
-                    }
+                    let s = Stroke::new(1.0, pal.muted.gamma_multiply(0.6));
+                    p.line_segment([rect.left_top(), rect.right_top()], s);
+                    p.line_segment([rect.left_bottom(), rect.right_bottom()], s);
                 }
                 // copy arrows in the margins, on the first row of each difference
                 if hunk.as_ref().is_some_and(|h| ri == h.start) {
@@ -1208,6 +1259,19 @@ impl TextTab {
                     }
                 }
 
+                // a bracket ties together the lines of a difference under its arrow
+                if let Some(h) = hunk.as_ref().filter(|h| ri > h.start) {
+                    for side in [lrect, rrect] {
+                        let x = side.min.x + margin_w / 2.0 - 2.0;
+                        let end = if ri + 1 == h.end { side.center().y } else { side.bottom() };
+                        let s = Stroke::new(1.0, pal.muted);
+                        ui.painter().line_segment([Pos2::new(x, side.top()), Pos2::new(x, end)], s);
+                        if ri + 1 == h.end {
+                            ui.painter().line_segment([Pos2::new(x, end), Pos2::new(x + 6.0, end)], s);
+                        }
+                    }
+                }
+
                 // line numbers and the text, with the characters that differ picked out in colour
                 let inline = self.inline_ranges(row);
                 let (text_color, hot) = row_colors(row.kind, ui.visuals().text_color(), pal);
@@ -1226,21 +1290,7 @@ impl TextTab {
                     let clip = Rect::from_min_max(Pos2::new(side.min.x + margin_w + num_w, side.min.y), side.max);
                     let pos = Pos2::new(clip.min.x - hscroll, side.min.y + (row_h - env.font * 1.2) / 2.0);
 
-                    if let Some(st) = editing.as_mut().filter(|st| st.right == (is_right == 1) && st.line == i) {
-                        let box_rect = Rect::from_min_max(Pos2::new(clip.min.x, side.min.y), side.max);
-                        let r = ui.put(box_rect, TextEdit::singleline(&mut st.buf).id(ui.scope_id().with(("line_edit", is_right))).font(font.clone()).desired_width(f32::INFINITY));
-                        if st.focus {
-                            r.request_focus();
-                            st.focus = false;
-                        }
-                        if r.lost_focus() {
-                            if !ui.input(|i| i.key_pressed(Key::Escape)) {
-                                edit_commit = Some((st.line, st.right, st.buf.clone()));
-                            }
-                            edit_done = true;
-                        }
-                        continue;
-                    }
+
                     let marks = if finding { find_ranges(&lines[i], &self.find_text, self.find_case) } else { Vec::new() };
                     let mark_bg = if cur_match == Some((ri, is_right == 1)) { pal.arrow } else { pal.arrow.gamma_multiply(0.55) };
                     let lang = self.lang[is_right];
@@ -1249,19 +1299,43 @@ impl TextTab {
                     } else {
                         Vec::new()
                     };
-                    let style = LineStyle { font: &font, color: text_color, hot, mark_bg, fg: &fg, ws, tab: self.tab[is_right] };
+                    let style = LineStyle { font: &font, color: text_color, hot, mark_bg, fg: &fg, ws, tab: self.tab[is_right], tint_space: false };
                     let g = ui.fonts_mut(|f| f.layout_job(line_job(&lines[i], &ranges, &marks, &style)));
-                    ui.painter().with_clip_rect(clip).galley(pos, g, text_color);
+                    let mine = self.caret.filter(|c| c.right == (is_right == 1));
+                    let tab = self.tab[is_right];
+                    let x_of = |col: usize| pos.x + g.pos_from_cursor(egui::text::CCursor::new(caret::drawn_col(&lines[i], col, tab))).left();
+                    if let Some(sel) = mine.and_then(|c| c.selected_in(i, lines[i].chars().count())) {
+                        let len = lines[i].chars().count();
+                        let x1 = x_of(sel.end.min(len)) + if sel.end > len { cw } else { 0.0 };
+                        let r = Rect::from_min_max(Pos2::new(x_of(sel.start), side.min.y), Pos2::new(x1, side.max.y));
+                        ui.painter().with_clip_rect(clip).rect_filled(r, 0.0, ui.visuals().selection.bg_fill);
+                    }
+                    let caret_x = mine.filter(|c| c.at.line == i).map(|c| x_of(c.at.col));
+                    ui.painter().with_clip_rect(clip).galley(pos, g.clone(), text_color);
+                    if let Some(x) = caret_x {
+                        ui.painter().with_clip_rect(clip).line_segment([Pos2::new(x, side.min.y), Pos2::new(x, side.max.y)], Stroke::new(1.5, ui.visuals().text_color()));
+                    }
                 }
                 resp.context_menu(|ui| {
                     let (_, right) = self.ctx_target.get();
                     let mine = if right { row.right } else { row.left };
-                    if ui.add_enabled(mine.is_some(), egui::Button::new("Edit this line")).clicked() {
-                        if let Some(l) = mine {
-                            edit_start = Some((l, right));
-                        }
+                    let selection = self.caret.is_some_and(|c| c.selection().is_some());
+                    if ui.add_enabled(selection, egui::Button::new("Cut")).clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCut);
+                        focus_text = true;
                         ui.close();
                     }
+                    if ui.add_enabled(selection, egui::Button::new("Copy")).clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestCopy);
+                        focus_text = true;
+                        ui.close();
+                    }
+                    if ui.add_enabled(self.caret.is_some(), egui::Button::new("Paste")).clicked() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        focus_text = true;
+                        ui.close();
+                    }
+                    ui.separator();
                     let to = if right { "Copy line to the left" } else { "Copy line to the right" };
                     if ui.add_enabled(mine.is_some(), egui::Button::new(to)).clicked() {
                         row_act = Some((RowAct::CopyAcross, ri, right));
@@ -1284,6 +1358,7 @@ impl TextTab {
                     }
                 });            }
         });
+        ui.spacing_mut().item_spacing.y = gap;
         let seen = ((scrolled.state.clamped_offset().y / row_h) as usize, (scrolled.inner_rect.height() / row_h) as usize);
         if seen != self.vp {
             self.vp = seen;
@@ -1293,17 +1368,31 @@ impl TextTab {
             ui.spacing_mut().slider_width = (total_w - 24.0).max(80.0);
             ui.add(egui::Slider::new(&mut self.hscroll, 0.0..=max_scroll).show_value(false));
         }
-        if edit_done {
-            editing = None;
+        if let Some((right, at)) = hit {
+            let line = if right { &self.rl[at.line] } else { &self.ll[at.line] };
+            let extend = self.selecting || shift;
+            let mut c = match self.caret {
+                Some(c) if c.right == right && extend => c,
+                _ => Caret::new(right, at),
+            };
+            if triple {
+                c = Caret::new(right, TextPos { col: 0, ..at });
+                c.move_to(TextPos { col: line.chars().count(), ..at }, true);
+            } else if double {
+                let w = caret::word_at(line, at.col);
+                c = Caret::new(right, TextPos { col: w.start, ..at });
+                c.move_to(TextPos { col: w.end, ..at }, true);
+            } else {
+                c.move_to(at, extend);
+                self.selecting = down;
+            }
+            self.caret = Some(c);
+            self.typing = None;
+            self.caret_moved();
+            // the click already is in view
+            self.follow = self.selecting && pointer.is_some_and(|p| !visible.shrink(row_h).contains(p));
         }
-        self.editing = editing;
-        if let Some((line, right)) = edit_start {
-            let buf = if right { self.rl[line].clone() } else { self.ll[line].clone() };
-            self.editing = Some(LineEdit { line, right, buf, focus: true });
-        }
-        if let Some((line, right, text)) = edit_commit {
-            self.edit_line(right, line, text);
-        }
+        self.text_keys(ui, text_id, focus_text, seen.1);
         if let Some((act, row, right)) = row_act {
             self.row_action(act, row, right);
         }
@@ -1318,6 +1407,32 @@ impl TextTab {
         }
     }
 
+    /// While there is a cursor, the text takes the keyboard: typing, moving and the clipboard.
+    fn text_keys(&mut self, ui: &mut egui::Ui, id: egui::Id, focus: bool, page: usize) {
+        if self.caret.is_none() {
+            ui.memory_mut(|m| m.surrender_focus(id));
+            return;
+        }
+        ui.interact(Rect::NOTHING, id, Sense::focusable_noninteractive());
+        if focus {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if !ui.memory(|m| m.has_focus(id)) {
+            return;
+        }
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true }));
+        let events = ui.input(|i| i.events.clone());
+        let before = (self.left.len(), self.right.len(), self.caret.map(|c| c.at));
+        for ev in &events {
+            if let Some(text) = self.caret_event(ev, page) {
+                ui.ctx().copy_text(text);
+            }
+        }
+        if before != (self.left.len(), self.right.len(), self.caret.map(|c| c.at)) || !self.pending.is_empty() {
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// The characters that differ, on each side of a row that has both.
     fn inline_ranges(&self, row: Row) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
         match (row.kind, row.left, row.right) {
@@ -1329,6 +1444,8 @@ impl TextTab {
     /// The selected line pair in full, with the changed characters marked, under the panes.
     fn line_detail(&self, ui: &mut egui::Ui, env: &Env) {
         let font = FontId::monospace(env.font);
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.spacing_mut().interact_size.y = 0.0;
         let row = self.rows.get(self.sel_row).copied();
         let (color, hot) = row_colors(row.map_or(RowKind::Same, |r| r.kind), ui.visuals().text_color(), &env.pal);
         let ranges = row.map_or_else(Default::default, |r| self.inline_ranges(r));
@@ -1340,7 +1457,7 @@ impl TextTab {
                 ui.label(RichText::new(arrow).color(env.pal.arrow));
                 match idx {
                     Some(i) => {
-                        let style = LineStyle { font: &font, color, hot, mark_bg: Color32::TRANSPARENT, fg: &[], ws: false, tab: self.tab[(arrow == "⬅") as usize] };
+                        let style = LineStyle { font: &font, color, hot, mark_bg: Color32::TRANSPARENT, fg: &[], ws: true, tab: self.tab[(arrow == "⬅") as usize], tint_space: row.is_none_or(|r| r.kind != RowKind::Unimportant) };
                         ui.add(egui::Label::new(line_job(&lines[i], &ranges, &[], &style)).truncate());
                     }
                     None => {
@@ -1372,6 +1489,8 @@ struct LineStyle<'a> {
     ws: bool,
     /// Columns a tab takes.
     tab: usize,
+    /// Tint differing spaces; off for minor differences, where the row's colour is enough.
+    tint_space: bool,
 }
 
 /// One line of code as a layout job: differing characters in their own colour, find matches marked.
@@ -1390,7 +1509,7 @@ fn line_job(text: &str, ranges: &[Range<usize>], marks: &[Range<usize>], st: &Li
         let color = if differs { st.hot } else { st.fg.iter().find(|(r, _)| r.contains(&ci)).map(|(_, c)| *c).unwrap_or(st.color) };
         let bg = if marks.iter().any(|r| r.contains(&ci)) {
             st.mark_bg
-        } else if differs && ch.is_whitespace() {
+        } else if differs && st.tint_space && ch.is_whitespace() {
             st.hot.gamma_multiply(0.5)
         } else {
             Color32::TRANSPARENT
@@ -1445,7 +1564,8 @@ fn thousands(n: u64) -> String {
 fn join_for(dst_text: &str, lines: &[String]) -> String {
     let eol = if dst_text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut joined = lines.join(eol);
-    if !lines.is_empty() && (dst_text.ends_with('\n') || dst_text.is_empty()) {
+    // an empty last line only exists if a line break follows the one before it
+    if !lines.is_empty() && (dst_text.ends_with('\n') || dst_text.is_empty() || lines.last().is_some_and(String::is_empty)) {
         joined.push_str(eol);
     }
     joined
@@ -1560,10 +1680,18 @@ mod edit_tests {
         TextTab::from_text("a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\nx\r\n", DiffOptions::default())
     }
 
+    /// Selects a whole line on the left and types over it.
+    fn retype(t: &mut TextTab, line: usize, text: &str) {
+        let mut c = Caret::new(false, TextPos { line, col: 0 });
+        c.move_to(TextPos { line, col: t.ll[line].chars().count() }, true);
+        t.caret = Some(c);
+        t.type_text(text, false);
+    }
+
     #[test]
     fn editing_a_line_keeps_line_ends_and_can_be_undone() {
         let mut t = tab();
-        t.edit_line(false, 1, "bee".into());
+        retype(&mut t, 1, "bee");
         assert_eq!(t.left, "a\r\nbee\r\nc\r\n");
         assert!(t.left_dirty);
         t.undo_step(false);
@@ -1602,7 +1730,7 @@ mod edit_tests {
     fn a_non_utf8_side_is_not_edited() {
         let mut t = tab();
         t.lossy[0] = true;
-        t.edit_line(false, 0, "z".into());
+        retype(&mut t, 0, "z");
         assert_eq!(t.left, "a\r\nb\r\nc\r\n");
     }
 }
@@ -1655,7 +1783,7 @@ mod status_tests {
         assert_eq!(c[0], "1 difference section(s)");
         assert_eq!(c[1], "Section 1 of 1");
         assert!(c.contains(&"Browse".to_string()));
-        t.editing = Some(LineEdit { line: 0, right: false, buf: String::new(), focus: false });
+        t.caret = Some(Caret::new(false, TextPos::default()));
         assert!(t.status_cells().contains(&"Insert".to_string()));
         let same = TextTab::from_text("a\n", "a\n", DiffOptions::default());
         assert_eq!(same.status_cells()[0], "No differences");
