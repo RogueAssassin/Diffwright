@@ -34,6 +34,10 @@ pub struct MergeTab {
     overwrite_armed: Option<String>,
     /// How far the three panes are scrolled to the right, in points.
     hscroll: f32,
+    /// Choices made since the result was last saved.
+    unsaved: bool,
+    /// A second Reload will throw those choices away.
+    reload_armed: bool,
 }
 
 /// The lines shown in the left, original and right panes for one chunk.
@@ -66,6 +70,8 @@ impl MergeTab {
             seen: Vec::new(),
             overwrite_armed: None,
             hscroll: 0.0,
+            unsaved: false,
+            reload_armed: false,
         };
         t.reload();
         t
@@ -82,6 +88,28 @@ impl MergeTab {
 
     pub fn title(&self) -> String {
         format!("Merge {}", util::file_name(&self.base_path))
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.unsaved
+    }
+
+    fn choose(&mut self, n: usize, c: Choice) {
+        if self.chunks[n].1 != Some(c) {
+            self.chunks[n].1 = Some(c);
+            self.unsaved = true;
+            self.reload_armed = false;
+        }
+    }
+
+    /// Reloads, but only warns the first time when that would lose choices.
+    fn request_reload(&mut self) {
+        if self.unsaved && !self.reload_armed {
+            self.reload_armed = true;
+            self.status = "Unsaved merge choices: reload again to discard them".into();
+            return;
+        }
+        self.reload();
     }
 
     /// Remembers how a file looks now.
@@ -110,6 +138,8 @@ impl MergeTab {
             Ok(()) => {
                 self.status = "Saved merged result".into();
                 self.overwrite_armed = None;
+                self.unsaved = false;
+                self.reload_armed = false;
                 self.note(&path);
             }
             Err(e) => self.status = format!("Could not save: {e}"),
@@ -145,6 +175,8 @@ impl MergeTab {
         let l = diff::split_lines(&self.left);
         let r = diff::split_lines(&self.right);
         self.chunks = diff::merge3(&b, &l, &r).into_iter().map(|c| (c, None)).collect();
+        self.unsaved = false;
+        self.reload_armed = false;
     }
 
     fn conflicts(&self) -> (usize, usize) {
@@ -189,7 +221,7 @@ impl MergeTab {
 
     pub fn command(&mut self, cmd: Cmd) {
         if matches!(cmd, Cmd::Reload) {
-            self.reload();
+            self.request_reload();
         }
     }
 
@@ -445,11 +477,11 @@ impl MergeTab {
             }
         });
         if let Some((n, c)) = set_choice {
-            self.chunks[n].1 = Some(c);
+            self.choose(n, c);
         }        if let Some(c) = take_all {
-            for (ch, sel) in self.chunks.iter_mut() {
-                if matches!(ch, MergeChunk::Conflict { .. }) {
-                    *sel = Some(c);
+            for n in 0..self.chunks.len() {
+                if matches!(self.chunks[n].0, MergeChunk::Conflict { .. }) {
+                    self.choose(n, c);
                 }
             }
         }
@@ -457,7 +489,7 @@ impl MergeTab {
             self.save();
         }
         if reload {
-            self.reload();
+            self.request_reload();
         }
     }
 }
@@ -465,6 +497,26 @@ impl MergeTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choices_are_unsaved_work_until_saved() {
+        let dir = std::env::temp_dir().join(format!("dw-merge-dirty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut t = MergeTab::from_text("a\n", "b\n", "c\n");
+        assert!(!t.dirty());
+        t.choose(0, Choice::Left);
+        assert!(t.dirty());
+        t.command(Cmd::Reload);
+        assert!(t.dirty() && t.chunks[0].1.is_some(), "the first reload only warns");
+        t.out_path = dir.join("out.txt").display().to_string();
+        t.save();
+        assert!(!t.dirty());
+        t.choose(0, Choice::Right);
+        t.command(Cmd::Reload);
+        t.command(Cmd::Reload);
+        assert!(!t.dirty() && t.chunks[0].1.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn asks_before_writing_over_a_file_changed_elsewhere() {

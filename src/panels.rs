@@ -40,7 +40,7 @@ pub fn applies(id: &str, kind: Option<Kind>) -> bool {
 
 impl App {
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.confirm.is_some() {
+        if self.confirm.is_some() || self.forgetting.is_some() {
             return;
         }
         // keys pressed to set a shortcut must not also run one
@@ -604,6 +604,26 @@ impl App {
         }
     }
 
+    fn forget_ui(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.forgetting.clone() else { return };
+        let mut go = false;
+        let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+        egui::Window::new("Forget saved session").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.label(format!("Forget \"{name}\"? The files themselves are not touched."));
+            ui.horizontal(|ui| {
+                go = ui.button("Forget").clicked();
+                cancel |= ui.button("Keep it").clicked();
+            });
+        });
+        if go {
+            self.settings.sessions.retain(|s| s.name != name);
+            self.home_sel = None;
+        }
+        if go || cancel {
+            self.forgetting = None;
+        }
+    }
+
     /// Draws everything around the comparison, then the comparison itself.
     pub(crate) fn draw_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let t = self.theme.clone();
@@ -625,6 +645,7 @@ impl App {
         self.about_ui(&ctx);
         self.options_window(&ctx);
         self.confirm_ui(&ctx);
+        self.forget_ui(&ctx);
     }
 }
 

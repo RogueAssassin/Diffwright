@@ -455,7 +455,7 @@ mod view_tests {
     fn clicking_the_text_and_typing_edits_it() {
         let ctx = egui::Context::default();
         crate::theme::load_fonts(&ctx);
-        let env = Env {
+        let env = Env { keys: Default::default(),
             pal: util::palette(true),
             font: 14.0,
             line_numbers: false,

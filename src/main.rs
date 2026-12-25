@@ -140,6 +140,8 @@ pub type Info = Vec<(&'static str, String)>;
 
 /// Shared drawing settings handed to every tab.
 pub struct Env {
+    /// The user's own shortcuts, for tooltips.
+    pub keys: keys::Custom,
     pub pal: util::Palette,
     pub font: f32,
     pub line_numbers: bool,
@@ -188,7 +190,7 @@ impl Body {
     }
 
     pub(crate) fn unsaved(&self) -> bool {
-        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty()) || matches!(self, Body::Sync(t) if t.busy()) || matches!(self, Body::FolderMerge(t) if t.busy())
+        matches!(self, Body::Text(t) if t.left_dirty || t.right_dirty) || matches!(self, Body::Edit(t) if t.dirty()) || matches!(self, Body::Merge(t) if t.dirty()) || matches!(self, Body::Sync(t) if t.busy()) || matches!(self, Body::FolderMerge(t) if t.busy())
     }
 
     pub(crate) fn info(&self) -> Info {
@@ -373,6 +375,8 @@ pub(crate) struct App {
     pub(crate) closed: Vec<Recent>,
     /// Waiting for the user to agree to lose changes: a tab id, or None for exit.
     pub(crate) confirm: Option<Option<u64>>,
+    /// The saved session waiting for a yes before it is forgotten.
+    pub(crate) forgetting: Option<String>,
     pub(crate) quit_anyway: bool,
     pub(crate) update: update::State,
     /// The user asked for this check, so say how it went in the status bar.
@@ -416,6 +420,7 @@ impl App {
             message: String::new(),
             closed: Vec::new(),
             confirm: None,
+            forgetting: None,
             quit_anyway: false,
             update: update::State::Idle,
             update_manual: false,
@@ -677,8 +682,12 @@ impl App {
                 self.message = format!("Saved session \"{name}\"");
             }
             Action::DeleteSession(i) => {
-                if i < self.settings.sessions.len() {
-                    self.settings.sessions.remove(i);
+                if let Some(s) = self.settings.sessions.get(i) {
+                    if self.settings.confirm.forget {
+                        self.forgetting = Some(s.name.clone());
+                    } else {
+                        self.settings.sessions.remove(i);
+                    }
                 }
             }
         }
@@ -711,7 +720,7 @@ impl App {
             }
         }
         recent.truncate(12);
-        let env = Env { pal: colors::palette(self.settings.dark, &self.settings.colors), font: self.settings.font_size, line_numbers: self.settings.gutter_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone(), auto_indent: self.settings.auto_indent };
+        let env = Env { pal: colors::palette(self.settings.dark, &self.settings.colors), font: self.settings.font_size, line_numbers: self.settings.gutter_numbers, dark: self.settings.dark, recent, sessions: self.settings.sessions.iter().map(|s| (s.name.clone(), s.recent.clone())).collect(), recent_runs: self.settings.recent.iter().take(8).cloned().collect(), confirm: self.settings.confirm, backups: self.settings.backups.clone(), auto_indent: self.settings.auto_indent, keys: self.settings.keys.clone() };
         let idx = self.active;
         let id = self.tabs[idx].id;
         ui.push_id(id, |ui| {

@@ -588,6 +588,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::load_fonts(&ctx);
         let env = Env {
+            keys: Default::default(),
             pal: util::palette(true),
             font: 14.0,
             line_numbers: true,
@@ -636,6 +637,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::load_fonts(&ctx);
         let env = Env {
+            keys: Default::default(),
             pal: util::palette(true),
             font: 14.0,
             line_numbers: true,

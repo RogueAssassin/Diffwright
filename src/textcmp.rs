@@ -783,17 +783,17 @@ impl TextTab {
                     copy = Some(false);
                 }
                 ui.separator();
-                if chrome::tool_button(ui, "▼", "Next Section", false, true).on_hover_text("Next difference (F8 / Alt+Down)").clicked() {
+                if chrome::tool_button(ui, "▼", "Next Section", false, true).on_hover_text(crate::keys::tip("Next difference", "next", &env.keys)).clicked() {
                     go = Some(1);
                 }
-                if chrome::tool_button(ui, "▲", "Prev Section", false, true).on_hover_text("Previous difference (F7 / Alt+Up)").clicked() {
+                if chrome::tool_button(ui, "▲", "Prev Section", false, true).on_hover_text(crate::keys::tip("Previous difference", "prev", &env.keys)).clicked() {
                     go = Some(-1);
                 }
                 ui.separator();
                 if chrome::tool_button(ui, "⇄", "Swap", false, true).on_hover_text("Swap the two sides").clicked() {
                     swap = true;
                 }
-                if chrome::tool_button(ui, "↻", "Reload", false, true).on_hover_text("Reload both files from disk (F5)").clicked() {
+                if chrome::tool_button(ui, "↻", "Reload", false, true).on_hover_text(crate::keys::tip("Reload both files from disk", "reload", &env.keys)).clicked() {
                     reload = true;
                 }
                 if chrome::tool_button(ui, "✎", "Edit", self.edit_mode, true).on_hover_text("Edit both sides as plain text").clicked() {

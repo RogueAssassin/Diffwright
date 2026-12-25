@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.1
+
+### Fixed
+
+- Text Merge asks before closing with unsaved choices, and Reload warns once before discarding them.
+- Two Folder Sync runs in the same second no longer share a backup folder.
+- A backup's where.txt records the full path, even when a relative one was typed.
+- Forgetting one saved session asks first (unless that confirmation is switched off in Options).
+- Imported or hand-edited settings can no longer bind plain typing keys as shortcuts.
+- Text Compare tooltips show your own shortcuts rather than the default ones.
+
 ## 1.15.0
 
 Text Compare now handles more like a side-by-side editor:

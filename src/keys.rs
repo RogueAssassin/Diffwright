@@ -93,7 +93,8 @@ pub fn refused(mods: Modifiers, key: Key) -> Option<&'static str> {
 pub fn chords(id: &str, custom: &Custom) -> Vec<String> {
     match custom.get(id) {
         Some(c) if c.is_empty() => return Vec::new(),
-        Some(c) if parse(c).is_some() => return vec![c.clone()],
+        // an imported or hand-edited file must not bind keys that Options would refuse
+        Some(c) if parse(c).is_some_and(|(m, k)| refused(m, k).is_none()) => return vec![c.clone()],
         _ => {}
     }
     COMMANDS.iter().find(|c| c.0 == id).map(|c| c.2.iter().map(|k| k.to_string()).collect()).unwrap_or_default()
@@ -102,6 +103,12 @@ pub fn chords(id: &str, custom: &Custom) -> Vec<String> {
 /// How a menu shows a command's key.
 pub fn label(id: &str, custom: &Custom) -> String {
     chords(id, custom).into_iter().next().unwrap_or_default()
+}
+
+/// A tooltip followed by the keys that run the command now, if it has any.
+pub fn tip(what: &str, id: &str, custom: &Custom) -> String {
+    let keys = chords(id, custom).join(" / ");
+    if keys.is_empty() { what.to_string() } else { format!("{what} ({keys})") }
 }
 
 /// The name of another command already using `chord`.
@@ -145,6 +152,12 @@ mod tests {
         assert_eq!(label("undo", &custom), "Ctrl+Z");
         assert_eq!(used_by("Ctrl+J", &custom, "prev"), Some("Next difference"));
         assert_eq!(used_by("F8", &custom, "prev"), None, "a replaced default is free");
+        custom.insert("goto_line".into(), "J".into());
+        custom.insert("save_left".into(), "Ctrl+C".into());
+        assert_eq!(chords("goto_line", &custom), ["Ctrl+G"], "a plain letter is not taken from a file");
+        assert_eq!(chords("save_left", &custom), ["Ctrl+S"]);
+        assert_eq!(tip("Go", "next", &custom), "Go (Ctrl+J)");
+        assert_eq!(tip("Go", "find", &custom), "Go");
         let order: Vec<_> = bindings(&custom).iter().map(|b| b.2).collect();
         assert!(order.iter().position(|i| *i == "open_folders") < order.iter().position(|i| *i == "open_files"));
         assert!(refused(Modifiers::NONE, Key::J).is_some());

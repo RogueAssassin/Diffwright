@@ -367,9 +367,21 @@ pub fn run(left: &Path, right: &Path, items: &[Item], backup: Option<&Path>) -> 
     report
 }
 
-/// The folder for this run's backups, under the backup folder chosen in Options.
+/// Makes the folder for this run's backups, under the backup folder chosen in Options.
+/// Each run gets its own, even two in the same second.
 pub fn backup_dir(chosen: &str) -> Option<PathBuf> {
-    Some(crate::backup::root(chosen)?.join(format!("sync-{}", crate::settings::now_secs())))
+    let root = crate::backup::root(chosen)?;
+    fs::create_dir_all(&root).ok()?;
+    let stamp = crate::settings::now_secs();
+    let mut n = 1;
+    loop {
+        let dir = root.join(if n == 1 { format!("sync-{stamp}") } else { format!("sync-{stamp}-{n}") });
+        match fs::create_dir(&dir) {
+            Ok(()) => return Some(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(_) => return None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -396,6 +408,15 @@ mod tests {
 
     fn acts(t: &Trees, mode: Mode) -> Vec<(String, Act)> {
         plan(t, mode).into_iter().map(|i| (i.lrel, i.act)).collect()
+    }
+
+    #[test]
+    fn two_runs_in_one_second_keep_separate_backups() {
+        let (root, _, _) = folders("stamp");
+        let chosen = root.join("store").display().to_string();
+        let (a, b) = (backup_dir(&chosen).unwrap(), backup_dir(&chosen).unwrap());
+        assert!(a != b && a.is_dir() && b.is_dir());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

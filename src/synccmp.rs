@@ -113,7 +113,8 @@ impl SyncTab {
         self.rx = Some(rx);
         std::thread::spawn(move || {
             let mut report = sync::run(&l, &r, &items, backup.as_deref());
-            if let Some(dir) = backup.filter(|d| d.exists()) {
+            // a run that kept nothing leaves no empty folder behind
+            if let Some(dir) = backup.filter(|d| std::fs::remove_dir(d).is_err() && d.exists()) {
                 report.problems.push(format!("Replaced and deleted files were kept in {}", dir.display()));
             }
             let _ = tx.send(Done::Ran(report));
@@ -360,6 +361,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::load_fonts(&ctx);
         let env = Env {
+            keys: Default::default(),
             pal: util::palette(true),
             font: 14.0,
             line_numbers: true,

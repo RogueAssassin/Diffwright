@@ -58,7 +58,8 @@ fn keep(path: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
     let skipped = crate::foldercmp::copy_recursive(&real, &to)?;
     // an item that is itself called where.txt keeps its name
     let note = if name.eq_ignore_ascii_case("where.txt") { "came-from.txt" } else { "where.txt" };
-    let mut said = path.display().to_string();
+    // written in full, so it still means something wherever the program was started from
+    let mut said = std::path::absolute(path)?.display().to_string();
     // links inside a folder are never written through, so where they pointed is all there is to keep
     if skipped > 0 {
         links_in(&real, &mut said)?;
